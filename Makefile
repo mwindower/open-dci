@@ -19,7 +19,7 @@ lint:             ## what CI checks besides tests
 	go vet -tags e2e ./lab/...
 	go vet -tags 'e2e perf' ./lab/...
 
-BUF := go run github.com/bufbuild/buf/cmd/buf@v1.73.0
+BUF := go run github.com/bufbuild/buf/cmd/buf@v1.76.0
 
 proto:            ## regenerate the Go code of the gRPC API (api/) and lint it
 	$(BUF) lint
