@@ -96,3 +96,39 @@ func TestDrainMarker(t *testing.T) {
 		t.Fatalf("undrain twice: %v", err)
 	}
 }
+
+// The debounce counts polls, not polls since the last reconcile: Run keeps
+// one across its loop, so an interval tick in the middle of a link flap must
+// not delay the withhold (CI: the locator stayed announced ~3 s, and the
+// sessions came back first).
+func TestReadyDebounce(t *testing.T) {
+	var d readyDebounce
+	// the gate says ready, the sessions went down
+	for i := 1; i < readyDebounceN; i++ {
+		if d.flip(false, true) {
+			t.Fatalf("flipped after %d polls", i)
+		}
+	}
+	// (a reconcile happens here: Run keeps d)
+	if !d.flip(false, true) {
+		t.Fatalf("no flip after %d polls", readyDebounceN)
+	}
+	// the gate took it; a new change needs the full count again
+	for i := 1; i < readyDebounceN; i++ {
+		if d.flip(true, false) {
+			t.Fatalf("flipped after %d polls following a flip", i)
+		}
+	}
+	// a poll that agrees with the gate starts over
+	if d.flip(false, false) {
+		t.Fatal("flipped on an agreeing poll")
+	}
+	for i := 1; i < readyDebounceN; i++ {
+		if d.flip(true, false) {
+			t.Fatalf("flipped after %d polls following an agreeing one", i)
+		}
+	}
+	if !d.flip(true, false) {
+		t.Fatal("no flip")
+	}
+}

@@ -40,6 +40,12 @@ func TestLocatorWithheldUntilReady(t *testing.T) {
 			// the exit may still hold the old path for a moment, and links
 			// coming back meanwhile would find it there
 			waitFor(t, converge, func() error {
+				// status judges readiness afresh; the sidecar withholds only
+				// after its debounce. Links back before that would find the
+				// locator still configured and test nothing (CI: they did).
+				if err := metricsContain(c.gw, `open_dci_locator_state{state="withheld"} 1`)(); err != nil {
+					return err
+				}
 				if announced(t, c.gw) {
 					return fmt.Errorf("%s still announces its locator", c.gw)
 				}

@@ -264,7 +264,7 @@ func (g *Gateway) Reconcile() (Result, error) {
 // Run reconciles until ctx is done. Errors are logged and retried, which also
 // covers FRR not being up yet and the base system reloading its config.
 // Between reconciles it checks readiness every readyPoll. A change that holds
-// for readyDebounce polls triggers a reconcile at once: the locator is
+// for readyDebounceN polls triggers a reconcile at once: the locator is
 // withdrawn when the EVPN sessions go down and announced again once they have
 // converged. The debounce keeps a transient reading (e.g. while frr-reload
 // rewrites the config) from reconciling in the middle of someone else's
@@ -279,6 +279,7 @@ func (g *Gateway) Run(ctx context.Context, interval time.Duration) {
 	defer func() { g.withdrawn = nil }()
 	g.markWithdrawn(nil) // a marker from an earlier run is stale
 	bad, good := 0, 0
+	var debounce readyDebounce
 	initial := g.readiness()
 	g.gate = &initial
 	defer func() { g.gate = nil }()
@@ -310,7 +311,6 @@ func (g *Gateway) Run(ctx context.Context, interval time.Duration) {
 			}
 		}
 		g.observe(res, err, state, reason)
-		changed := 0
 	wait:
 		for {
 			select {
@@ -348,11 +348,7 @@ func (g *Gateway) Run(ctx context.Context, interval time.Duration) {
 				}
 			case <-poll.C:
 				r := g.readiness()
-				if r.Ready == g.gate.Ready {
-					changed = 0
-					continue
-				}
-				if changed++; changed >= readyDebounce {
+				if debounce.flip(r.Ready, g.gate.Ready) {
 					g.gate = &r
 					break wait
 				}

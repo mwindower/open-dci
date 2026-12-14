@@ -21,13 +21,33 @@ import (
 const readyFallback = 30 * time.Second
 
 // readyPoll is how often Run checks readiness between reconciles, and
-// readyDebounce how many polls in a row must agree before it acts: a link flap
+// readyDebounceN how many polls in a row must agree before it acts: a link flap
 // withdraws the locator after ~1.5 s, before unnumbered sessions are back
 // (they wait for router advertisements, ~3 s).
 const (
-	readyPoll     = 500 * time.Millisecond
-	readyDebounce = 3
+	readyPoll      = 500 * time.Millisecond
+	readyDebounceN = 3
 )
+
+// readyDebounce counts the readiness polls in a row that disagree with the
+// gate. It lives as long as Run: a reconcile in between (the interval tick,
+// a health change) must not restart the count, or the locator stays
+// announced for twice the debounce after the sessions went down, long enough
+// for them to come back and attract traffic into empty VRFs.
+type readyDebounce struct{ n int }
+
+// flip records one poll and tells whether the gate should take it.
+func (d *readyDebounce) flip(ready, gate bool) bool {
+	if ready == gate {
+		d.n = 0
+		return false
+	}
+	if d.n++; d.n < readyDebounceN {
+		return false
+	}
+	d.n = 0
+	return true
+}
 
 // Readiness tells whether the gateway may announce its locator, and why not.
 type Readiness struct {
