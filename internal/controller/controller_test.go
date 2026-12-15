@@ -70,7 +70,7 @@ func TestController(t *testing.T) {
 	}
 	unlabelled := net("t2-b", "tenant-2", "b", 4012, nil, "10.0.33.0/24")
 	// one answer per round, in order
-	metal := &metalstack.Client{URL: "http://metal-api.test", Interceptors: []connect.Interceptor{
+	metal := &metalstack.Client{URL: "http://metal-apiserver.test", Interceptors: []connect.Interceptor{
 		client.NewTestInterceptor(t, []client.ClientCall{
 			metalstacktest.List(append(tenant2, dup...)...),
 			metalstacktest.Unavailable(),
@@ -203,7 +203,7 @@ gateways:
 }
 
 func TestRouteTargetKey(t *testing.T) {
-	cfg := &Config{MetalStack: MetalStack{URL: "http://metal-api.test", Label: "l", RouteTargetASN: 65535}}
+	cfg := &Config{MetalStack: MetalStack{URL: "http://metal-apiserver.test", Label: "l", RouteTargetASN: 65535}}
 	for _, c := range []struct{ key, err string }{{"short\n", "at least 16 bytes"}, {"0123456789abcdef0123\n", ""}} {
 		cfg.MetalStack.RouteTargetKeyFile = filepath.Join(t.TempDir(), "key")
 		os.WriteFile(cfg.MetalStack.RouteTargetKeyFile, []byte(c.key), 0o600)

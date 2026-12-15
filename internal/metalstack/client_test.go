@@ -30,7 +30,7 @@ func TestClient(t *testing.T) {
 			return next(ctx, req)
 		}
 	})
-	c := &Client{URL: "http://metal-api.test", TokenFile: token, Interceptors: []connect.Interceptor{capture,
+	c := &Client{URL: "http://metal-apiserver.test", TokenFile: token, Interceptors: []connect.Interceptor{capture,
 		client.NewTestInterceptor(t, []client.ClientCall{
 			metalstacktest.List(
 				created(metalstacktest.Network("b", "p2", "b", 4012, label, "10.0.33.0/24"), 2),
