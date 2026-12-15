@@ -74,7 +74,7 @@ Requirements:
   gateway's `open-dci.yaml`; tenant 2 comes through the gateways' API (`:9470`, token in
   `configs/api-token`, lab only). The core runs a fake metal-apiserver (`cmd/fakeapi`,
   `http://core:8080` on the management network), which serves project `tenant-2`'s
-  private networks from `configs/core/metal-api.yaml`, one per partition, labelled
+  private networks from `configs/core/metal-apiserver.yaml`, one per partition, labelled
   `open-dci.io/stitch: main`, and dci-controller (`configs/core/dci-controller.yaml`, every
   2 s, `/metrics` on `:9471`), which derives VRF, VNI, aggregates and route target and sets
   every gateway its partition's network.

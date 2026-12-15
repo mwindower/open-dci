@@ -76,7 +76,7 @@ Scope decisions, which should not be revisited without the user:
   - `lab/cmd/labnode` is the container entrypoint (node.yaml → netlink → sidecars → FRR).
   - Tenant 2 comes through the gateways' API (`:9470`, token `configs/api-token`):
     the core runs `lab/cmd/fakeapi` (`http://core:8080`, serves
-    `configs/core/metal-api.yaml`, labelled `open-dci.io/stitch: main`) and `dci-controller`
+    `configs/core/metal-apiserver.yaml`, labelled `open-dci.io/stitch: main`) and `dci-controller`
     (`configs/core/dci-controller.yaml`, every 2 s, `/metrics` on `:9471`). Its route
     target is derived (`65535:26782482`, from `tenant-2/main`); tests change metal-apiserver's
     answer via `/run/fakeapi/` on the core, and stop the controller with `pkill -STOP`.

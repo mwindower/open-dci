@@ -58,7 +58,7 @@ func labConfig(t *testing.T, node string) *config.Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api, err := fakeapi.Load("../../lab/configs/core/metal-api.yaml")
+	api, err := fakeapi.Load("../../lab/configs/core/metal-apiserver.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -22,7 +22,7 @@ import (
 )
 
 // Tenant 2 comes through the gateways' API: dci-controller on the core reads
-// the fake metal-apiserver (configs/core/metal-api.yaml), where project
+// the fake metal-apiserver (configs/core/metal-apiserver.yaml), where project
 // tenant-2's private networks are labelled open-dci.io/stitch=main, one per
 // partition, and sets every gateway its partition's network. All other tests
 // use tenant 2 like a static network; these check the controller and the API.
@@ -36,7 +36,7 @@ const (
 	tenant2RT   = "65535:26782482" // derived from "tenant-2/main"
 )
 
-// tenant2 returns tenant 2's networks as in configs/core/metal-api.yaml,
+// tenant2 returns tenant 2's networks as in configs/core/metal-apiserver.yaml,
 // labelled only in the given partitions.
 func tenant2(partitions ...string) []fakeapi.Network {
 	var out []fakeapi.Network

@@ -1,5 +1,5 @@
 // fakeapi stands in for metal-apiserver in the lab: it serves the private
-// networks of configs/core/metal-api.yaml (network List of the admin and the
+// networks of configs/core/metal-apiserver.yaml (network List of the admin and the
 // project API) to the gateways' network source. Tests change the answer by
 // writing an override file and simulate an outage with a "down" file.
 package main

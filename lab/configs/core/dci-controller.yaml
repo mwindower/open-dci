@@ -2,7 +2,7 @@
 # metal-apiserver every 2 s and sets every gateway the stitched networks of its
 # partition. Tenants label their private networks open-dci.io/stitch=<value>; a
 # project's networks with the same value form one stitched network (tenant 2:
-# tenant-2/main, see metal-api.yaml).
+# tenant-2/main, see metal-apiserver.yaml).
 metalStack:
   url: http://core:8080             # the fake metal-apiserver (lab/cmd/fakeapi)
   label: open-dci.io/stitch         # the label tenants set on their networks

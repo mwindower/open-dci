@@ -26,5 +26,5 @@ networks:
       - 2001:db8:48::/48
 # tenant 2 comes through the API (open-dci run --api-listen, see node.yaml): the
 # dci-controller on the core reads metal-apiserver (in the lab: the fake one,
-# configs/core/metal-api.yaml), stitches project tenant-2's networks labelled
+# configs/core/metal-apiserver.yaml), stitches project tenant-2's networks labelled
 # open-dci.io/stitch=main and pushes this gateway its network (SetNetworks).

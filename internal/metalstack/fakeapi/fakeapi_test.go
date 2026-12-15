@@ -17,7 +17,7 @@ import (
 
 // The lab's fixture is valid, and the server checks the token and goes down.
 func TestServer(t *testing.T) {
-	const fixture = "../../../lab/configs/core/metal-api.yaml"
+	const fixture = "../../../lab/configs/core/metal-apiserver.yaml"
 	want, err := fakeapi.Load(fixture)
 	if err != nil || len(want) == 0 || want[0].GetMeta().GetLabels().GetLabels()["open-dci.io/stitch"] == "" {
 		t.Fatalf("%s: %v %v", fixture, want, err)
