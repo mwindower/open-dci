@@ -1,0 +1,43 @@
+# Dependabot version updates. Security updates and alerts are switched on in
+# the repository's settings.
+#
+# Not covered, on purpose: FRR (no docker ecosystem). It is pinned to 10.4.1,
+# because newer releases don't withdraw leaked routes (see CLAUDE.md).
+# Not covered by Dependabot, update by hand: buf (Makefile), the generator
+# plugins (buf.gen.yaml, in line with go.mod) and containerlab (ci.yaml).
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /            # website/go.mod is only a placeholder
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      go:
+        update-types: [minor, patch]
+        exclude-patterns:
+          - github.com/metal-stack/api   # 0.x: gets its own PR
+
+  - package-ecosystem: npm
+    directory: /website
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      docusaurus:           # must all have the same version
+        patterns: ["@docusaurus/*"]
+      npm:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

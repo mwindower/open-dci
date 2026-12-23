@@ -30,6 +30,20 @@ jobs:
         run: make proto-check
       - run: make build labnode
 
+  # Known vulnerabilities that the code actually calls, the Go standard library
+  # included. Not on pull requests: a newly published one shouldn't block
+  # unrelated work.
+  govulncheck:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
   # The containerlab lab as integration test: 25 FRR nodes, three partitions,
   # both transport modes, open-dci as sidecar on the redundant gateway pairs
   # at the exits.
