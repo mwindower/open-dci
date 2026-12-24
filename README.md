@@ -9,6 +9,57 @@
 
 **Stitch EVPN tenant VRFs across independent EVPN/VXLAN domains using SRv6 L3VPN.**
 
+## Quick start
+
+**Try it in the lab:** three partitions, six gateways and two tenants in containers. Needs
+Linux, Docker, [containerlab](https://containerlab.dev) and Go ≥ 1.27
+([details](https://mwindower.github.io/open-dci/docs/getting-started/try-the-lab)).
+
+```sh
+git clone https://github.com/mwindower/open-dci && cd open-dci
+make lab-up                                      # build everything, deploy the 25 nodes
+docker exec clab-open-dci-gw-a1 open-dci status -c /etc/open-dci/config.yaml   # healthy once converged
+docker exec clab-open-dci-m-a ping -c 3 10.0.32.10   # tenant 1, partition A → B
+make lab-down
+```
+
+**On your own gateway:** a dedicated Linux box with FRR 10.4 that already peers EVPN with
+the fabric's exits ([requirements](https://mwindower.github.io/open-dci/docs/getting-started/requirements)).
+Describe it in `/etc/open-dci/config.yaml`:
+
+```yaml
+gateway:
+  locator: fd00:dc1:b::/48        # this partition's SRv6 locator, shared by its gateway pair
+  loopback: fd00:dc1:ff::b1       # this gateway's own address
+  locatorBlock: fd00:dc1::/32     # covers all gateways, same everywhere
+peers:                            # the uplinks to the partition's exits
+  - interface: uplink0
+  - interface: uplink1
+networks:
+  - vrf: vrf4011
+    vni: 4011                     # the tenant's VNI in this partition
+    routeTarget: "65535:1001"     # the stitched network, same in all partitions
+    aggregates:                   # its ranges, same in all partitions
+      - 10.0.16.0/24
+      - 10.0.32.0/24
+```
+
+Then, in the cloned repository:
+
+```sh
+make build && sudo install -m 0755 lab/bin/open-dci /usr/local/bin/
+open-dci validate -c /etc/open-dci/config.yaml        # check the config
+sudo open-dci render -c /etc/open-dci/config.yaml     # the FRR lines it will add
+sudo open-dci run    -c /etc/open-dci/config.yaml     # reconcile continuously
+sudo open-dci status -c /etc/open-dci/config.yaml     # in a second shell
+```
+
+Do the same in the other partitions, each with its own locator, loopbacks and VNIs. More:
+[a full example for two partitions](https://mwindower.github.io/open-dci/docs/getting-started/quick-start),
+[systemd and container setup](https://mwindower.github.io/open-dci/docs/getting-started/installation).
+
+## What it does
+
 `open-dci` turns an FRR-based Linux box at the exit of an EVPN fabric, e.g. a
 [metal-stack](https://metal-stack.io) partition, into a DCI gateway:
 - it provisions the tenant VRFs as EVPN L3VNIs (VRF, bridge, VXLAN device) with the
@@ -92,15 +143,6 @@ mixed freely:
 
 **Developer documentation:** [`docs/`](docs/README.md): how it works inside, measurements,
 the lab and its routing tables, development and roadmap, design history.
-
-Quick look at a gateway (details: [Quick start](https://mwindower.github.io/open-dci/docs/getting-started/quick-start)):
-
-```sh
-open-dci validate -c /etc/open-dci/config.yaml   # check the config
-open-dci render   -c /etc/open-dci/config.yaml   # the FRR lines it will add
-open-dci run      -c /etc/open-dci/config.yaml   # reconcile continuously
-open-dci status   -c /etc/open-dci/config.yaml
-```
 
 ## License
 
