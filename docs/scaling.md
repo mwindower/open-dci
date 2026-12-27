@@ -15,8 +15,8 @@ is on the [roadmap](roadmap.md)).
 | BGP sessions per gateway | 1 per exit it is attached to (the lab: 2) | Gateways only peer with their exits; the exits relay the VPN routes between the partitions (a ladder in the lab; mesh or route servers, see [Configuration](https://mwindower.github.io/open-dci/docs/getting-started/requirements)). A full mesh between gateways (`peers[].address`) is still possible. |
 | VNIs | 24 bit | VXLAN. VNIs are local to a partition, so they don't add up. |
 | VPN prefixes per peer | `maxPrefixes`, default 10000 per address family | Safety net; exceeding it tears the session down. With `aggregates`, a partition announces one route per range instead of one per machine. |
-| Throughput | CPU-bound, not measured | Encap and decap are done by the Linux kernel in software (no XDP, no offload); see [scaling bandwidth](#scaling-bandwidth). |
-| Overhead per packet | +48 B (IPv6 + SRH), +50 B more in a DCI network | Every hop must fit tenant MTU + overhead; open-dci validates and raises the DCI devices. |
+| Throughput | CPU-bound, not measured on server hardware yet | Encap and decap are done by the Linux kernel in software (no XDP, no offload); see [scaling bandwidth](#scaling-bandwidth) and the [benchmark](throughput.md). |
+| Overhead per packet | +64 B (IPv6 header 40 B + SRH with one segment 24 B), +50 B more in a DCI network | Every hop must fit tenant MTU + overhead; open-dci validates and raises the DCI devices. |
 | Reconcile | every 10 s (`run -i`) | Each run reads the whole FRR running-config; its cost grows with the number of networks. |
 
 ## Scaling bandwidth
@@ -24,13 +24,14 @@ is on the [roadmap](roadmap.md)).
 Every packet between two partitions crosses one gateway in each partition. On a gateway it
 arrives as VXLAN from the fabric and leaves as SRv6 (or the reverse), so its uplinks carry
 its share **twice**: N Gbit/s of stitched traffic through a gateway need about 2N Gbit/s of
-uplink capacity. Exits and core carry it once per direction, plus 48 B per packet (SRv6) and
+uplink capacity. Exits and core carry it once per direction, plus 64 B per packet (SRv6) and
 50 B more inside a DCI network.
 
 Ways to add bandwidth, from the cheapest:
 
-1. **Bigger gateways.** Faster NICs and more cores: multi-queue NICs spread the flows over
-   the cores (RSS), using the VXLAN source port and the SRv6 flow label as entropy.
+1. **Bigger gateways.** Faster NICs and more cores. This only helps if the NIC spreads the
+   traffic over the cores, which is not a given for SRv6: see
+   [below](#one-gateway-spreading-the-load-over-its-cores).
 2. **Both gateways of a pair are active.** With the anycast locator, the leaves spread
    tenant traffic over both gateways' VTEPs, and the exits spread SRv6 traffic to the
    locator over both gateways (ECMP). A pair carries about twice one gateway, and the
@@ -52,6 +53,32 @@ Exits and core must include the IPv6 flow label in their ECMP hash (Linux does; 
 switches' hash settings). Without it, everything between two gateways takes one path. A
 single flow is never split: it is limited by one path and one core.
 
-None of this is measured yet. The scale test on the
-[roadmap](roadmap.md) should measure packets per second per core, per
-gateway and per pair.
+### One gateway: spreading the load over its cores
+
+Inside a gateway the NIC decides which core handles a packet: it hashes header fields to pick
+a receive queue (RSS), and each queue belongs to a core. The two directions differ:
+
+- **From the fabric (VXLAN)** this works with any multi-queue NIC that hashes UDP ports: the
+  VTEPs put the inner flow into the UDP source port. (Some drivers hash only the addresses
+  for UDP by default; `ethtool -N <dev> rx-flow-hash udp4 sdfn` changes that.) In a DCI
+  network the SRv6 packets arrive in VXLAN too, so the same holds, provided the exit derives the source port
+  from the SRv6 packet's flow label or inner headers.
+- **From the transport (SRv6, default VRF mode)** the outer addresses are the remote gateway's
+  loopback and the tenant's SID, and there are no ports. The flows only differ in the IPv6
+  flow label and in the inner headers behind the SRH. A NIC that hashes neither puts all
+  traffic from one remote gateway to one tenant on **one queue, so one core**, however many
+  the gateway has.
+
+Whether a NIC uses the flow label depends on the NIC, its driver and the kernel. Recent
+kernels can ask for it (`ethtool -N <dev> rx-flow-hash <type> ...` with the field `l`), where the driver
+implements it. Don't assume it; measure it with the [benchmark](throughput.md)
+(`-tenants 1 -dir decap -flow-label true,false`).
+
+If the NIC can't do it, receive packet steering (RPS,
+`/sys/class/net/<dev>/queues/rx-*/rps_cpus`) lets the kernel spread the packets after
+reception. It computes the hash in software, from the flow label or the inner headers. The core serving the
+queue still touches every packet, so RPS raises the limit but doesn't remove it. open-dci doesn't
+configure RSS or RPS; both belong to the base system.
+
+None of this is measured on server hardware yet. The [benchmark](throughput.md) reports packets per
+second, per core, and how the packets spread over the cores.

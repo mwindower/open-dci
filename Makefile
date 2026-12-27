@@ -4,7 +4,7 @@ BIN     := lab/bin
 CLAB    ?= containerlab   # CI: CLAB="sudo containerlab"
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: build test lint labnode lab-image proto proto-check docs-svg website website-serve lab-up lab-check lab-check-quick lab-perf lab-down lab-redeploy lab-redeploy-quick lab-capture
+.PHONY: build test lint labnode lab-image proto proto-check docs-svg website website-serve lab-up lab-check lab-check-quick lab-perf bench-build bench-local lab-down lab-redeploy lab-redeploy-quick lab-capture
 
 build:            ## open-dci and dci-controller binaries (static)
 	CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$(VERSION)" -o $(BIN)/open-dci ./cmd/open-dci
@@ -67,6 +67,17 @@ lab-redeploy-quick: lab-down lab-up lab-check-quick
 
 lab-perf:         ## failure semantics under load (gateway/exit fails, ping + TCP), against the running lab
 	go test -tags 'e2e perf' -count=1 -v -timeout 30m -run TestPerf ./lab/
+
+bench-build:      ## the throughput benchmark, a static binary (docs/throughput.md)
+	CGO_ENABLED=0 go build -trimpath -o $(BIN)/dcibench ./lab/cmd/dcibench
+
+# Both sides on this machine: checks the tool, says nothing about a server.
+# --pid=host: dcibench pins the kernel threads that poll its veth.
+BENCH_ARGS  ?= -vrfs 16 -tenants 1,16 -size 64 -duration 3s
+bench-local: bench-build lab-image  ## the benchmark in a container without network (~1 min)
+	@for mode in default dci; do \
+	  docker run --rm --privileged --pid=host --network none -v $(CURDIR)/$(BIN)/dcibench:/dcibench:ro \
+	    $(LAB_IMAGE) /dcibench local -mode $$mode $(BENCH_ARGS) || exit 1; echo; done
 
 lab-down:
 	$(CLAB) destroy -t $(TOPO) --cleanup

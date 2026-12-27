@@ -87,6 +87,10 @@ Scope decisions, which should not be revisited without the user:
   - BMP comes from FRR, not from open-dci: the gateways' base config has `bmp targets`
     (`-M bmp` in `lab/daemons`), the core runs `lab/cmd/bmpstation` (`lab/internal/bmp`; its
     tables as JSON on `:5001`). `pre-policy` stays empty without `soft-reconfiguration inbound`.
+  - `lab/cmd/dcibench` + `lab/internal/bench` (docs/throughput.md): the throughput benchmark,
+    independent of the containerlab lab. It builds a gateway without FRR from
+    `gateway.EnsureKernel` plus static copies of the routes FRR installs
+    (`frrRoutes`, keep it in line with `docs/lab-routing.md`).
   - e2e tests: `lab/*_test.go`, build tag `e2e`.
 - Documentation comes in two parts:
   - `website/`: the **user** documentation (Docusaurus, published to GitHub Pages by
@@ -127,6 +131,7 @@ make lab-check       # all e2e tests against the running lab (~5 min)
 make lab-check-quick # the quick, non-disruptive subset (QUICK_TESTS in the Makefile)
 make lab-perf        # failure semantics under load (tags e2e,perf; not in lab-check)
 make lab-redeploy    # down + up + check
+make bench-local     # throughput benchmark over a veth; for real numbers: two servers
 make lab-capture
 make lab-down
 docker exec clab-open-dci-gw-a1 open-dci status -c /etc/open-dci/config.yaml
@@ -272,6 +277,11 @@ old binary until it is redeployed (or you `docker cp` for a quick look).
   route") even though it worked.
 - vtysh reports config errors on stdout (`% ...`), not always via the exit code;
   `frr.Vtysh` checks both.
+- A veth without NAPI hands packets to the CPU's one backlog queue (as RPS does). Under a flood
+  that queue also holds the gateway's already forwarded packets (DCI veth, output) and drops
+  them, so `dcibench` polls its veths with pinned NAPI threads. A veth with GRO only uses NAPI
+  while its *peer* has TSO off; otherwise it silently stays with the backlog of the *sending*
+  CPU, which then does the forwarding. `dcibench` checks which CPUs processed the packets.
 - FRR daemons' stdout doesn't reach `docker logs`; open-dci's and labnode's output does.
 - Auto RTs with 4-byte ASNs use the low 16 bits of the ASN; import falls back to the VNI.
 - containerlab needs SUID-root (it is on this machine; the agent has no sudo). Only touch
