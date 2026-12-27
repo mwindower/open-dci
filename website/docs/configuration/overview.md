@@ -54,7 +54,7 @@ Besides syntax, `validate` (and every other command) rejects:
 - peers with both `interface` and `address`, duplicated interfaces, invalid names
 - address peers inside the own locator, outside the block, duplicated or without ASN
 - VRFs used twice, or a tenant VRF that is also the transport VRF
-- a transport MTU that can't carry `tenantMTU` + 48 B
+- a transport MTU that can't carry `tenantMTU` + 64 B
 - invalid route targets, distinguishers or sites of origin, including local parts too wide
   for their admin part (more than 16 bits after a 4-byte ASN or an IPv4 address), and a
   default `siteOfOrigin` that doesn't fit (checked when `asn` is set, otherwise at render)

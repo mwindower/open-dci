@@ -84,6 +84,7 @@ func TestValidate(t *testing.T) {
 		{"default soo too wide", "locator: fd00:dc1:a::/48", "locator: fd00:dc1:ffff:ff00::/56\n  nodeLength: 24\n  asn: 4200000016", "set gateway.siteOfOrigin"},
 		{"tenant vrf is dci vrf", "vrf: vrf3981", "vrf: vrf104100", "used twice"},
 		{"mtu too small", "vrf: vrf104100\n", "vrf: vrf104100\n  mtu: 9000\n", "transport.mtu"},
+		{"mtu one byte too small", "vrf: vrf104100\n", "vrf: vrf104100\n  mtu: 9063\n", "transport.mtu"},
 		{"unknown field", "vrf: vrf104100\n", "vrf: vrf104100\n  typo: 1\n", "unknown field"},
 		{"vni missing", "vni: 3981, ", "", "networks[0].vni: required"},
 		{"vni too large", "vni: 3981", "vni: 16777216", "networks[0].vni"},
@@ -122,6 +123,19 @@ func TestValidate(t *testing.T) {
 				t.Fatalf("want error containing %q, got %v", c.wantErr, err)
 			}
 		})
+	}
+}
+
+// The smallest transport MTU that carries a full-size tenant packet: IPv6
+// header (40 B) and SRH with one segment (24 B) on top.
+func TestSmallestTransportMTU(t *testing.T) {
+	raw := strings.Replace(valid, "vrf: vrf104100\n", "vrf: vrf104100\n  mtu: 9064\n", 1)
+	c, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Transport.MTU != 9064 {
+		t.Fatalf("mtu %d, want 9064", c.Transport.MTU)
 	}
 }
 

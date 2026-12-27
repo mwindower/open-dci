@@ -104,7 +104,7 @@ the partition's static network.
 - Costs:
   - stitched traffic crosses the fabric twice (leaf → gateway's leaf → exit), so the fabric
     needs the capacity;
-  - every fabric link on the way must fit tenant MTU + 98 B;
+  - every fabric link on the way must fit tenant MTU + 114 B;
   - the edge of the SRv6 domain stays at the exits: outside the DCI VRF, nothing can reach
     the locators.
 - Benefits: the most metal-stack-native placement. The gateways use ordinary rack slots and

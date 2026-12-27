@@ -25,7 +25,7 @@
 #   (vrf104100, VXLAN to either exit, which routes it into the core); pairs B
 #   and C in the IPv6 underlay of their partition.
 # - MTU: machines 9000, uplinks 9216. The pair-A base config has its DCI
-#   devices at 9000; open-dci raises them to 9166 (SRv6 adds 48 B). The exits'
+#   devices at 9000; open-dci raises them to 9166 (SRv6 adds 64 B). The exits'
 #   DCI devices are configured with 9166.
 # - VPN routes: each gateway only peers with its exits (the existing fabric
 #   sessions); the exits relay them in a closed ladder between their loopbacks:

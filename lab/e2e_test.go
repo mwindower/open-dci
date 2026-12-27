@@ -186,8 +186,8 @@ func TestDataPlane(t *testing.T) {
 	}
 }
 
-// Machines use MTU 9000 as in metal-stack. On the way the packet grows to 9048
-// (SRv6 incl. SRH) and, in gw-a's DCI network, to 9098 (VXLAN; uplinks 9216).
+// Machines use MTU 9000 as in metal-stack. On the way the packet grows to 9064
+// (SRv6 incl. SRH) and, in gw-a's DCI network, to 9114 (VXLAN; uplinks 9216).
 // With the base config's 9000 on the DCI devices these packets would be
 // silently dropped; open-dci raises them to 9166.
 func TestMTU(t *testing.T) {

@@ -5,7 +5,7 @@
   and the network in between needs nothing but IPv6.
 - **SRv6 rather than MPLS.** An SRv6 SID is address and label at once: it routes to a
   gateway pair and selects the tenant VRF. The core stays plain IPv6, redundancy is two
-  gateways announcing the same locator, and one SID serves IPv4 and IPv6. The costs: 48 B
+  gateways announcing the same locator, and one SID serves IPv4 and IPv6. The costs: 64 B
   per packet, and SIDs must be protected at the [edge of the SRv6 domain](../operation/srv6-domain-edge.md).
 - **Stock FRR and the Linux kernel.** The kernel forwards SRv6, FRR translates between
   EVPN and VPN routes. There is no custom data plane to maintain.

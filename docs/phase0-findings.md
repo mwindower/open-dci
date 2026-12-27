@@ -52,9 +52,9 @@ data plane and no split into an "EVPN half" and an "SRv6 half".
 |---|---|---|
 | Host / tenant | – | 9000 |
 | Partition fabric (VXLAN) | +50 B | 9500 underlay |
-| WAN (SRv6, kernel `mode encap`) | **+48 B** (40 B IPv6 header + 8 B SRH; the kernel adds an SRH even for one segment) | 9500 |
+| WAN (SRv6, kernel `mode encap`) | **+64 B** (40 B IPv6 header + 24 B SRH; the kernel adds an SRH even for one segment) | 9500 |
 
-Requirement: WAN MTU ≥ tenant MTU + 48. With H.Encaps.Red (kernel `mode encap.red`), the
+Requirement: WAN MTU ≥ tenant MTU + 64. With H.Encaps.Red (kernel `mode encap.red`), the
 single-segment SRH could be omitted, bringing it to +40 B. See the open items.
 
 ## Route-target behaviour (FRR 10.6, L3VNI, tested live in the lab)
@@ -97,8 +97,8 @@ Consequences:
     inside VXLAN from the firewall to the exits. Still open: SRv6 with its transport in a
     non-default VRF. FRR SIDs, kernel `seg6local` routes and the encap lookup all use the main
     table by default.
-  - MTU with DCI: host 9000 → SRv6 9048 → VXLAN on the DCI VNI 9098. This fits the 9216 on
-    the firewall; every fabric link on the DCI path must be ≥ 9098.
+  - MTU with DCI: host 9000 → SRv6 9064 → VXLAN on the DCI VNI 9114. This fits the 9216 on
+    the firewall; every fabric link on the DCI path must be ≥ 9114.
   - Coexistence with the FRR config that metal-stack generates.
   - The RT scheme in use (auto vs explicit `ASN:VNI`).
 - **Redundancy and failover tests** (Phase 2): two gateways per partition, BFD on WAN sessions.

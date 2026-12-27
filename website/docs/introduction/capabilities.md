@@ -26,7 +26,7 @@
 | Partitions (gateway pairs) | 65536 with the default locator plan |
 | BGP sessions per gateway | one per exit it is attached to |
 | Throughput | bound by the gateway's CPU (software forwarding), not measured yet |
-| Overhead per packet | 48 B (SRv6), plus 50 B inside a DCI network |
+| Overhead per packet | 64 B (SRv6), plus 50 B inside a DCI network |
 
 ## Growing bandwidth
 
