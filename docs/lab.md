@@ -81,6 +81,9 @@ Requirements:
 - **OpenTelemetry:** the core also runs an OpenTelemetry Collector (`otelcol`, from the lab
   image; `configs/core/otelcol.yaml`, `http://core:4318`). The gateways export metrics (every
   2 s) and events to it; it writes them to `/tmp/otel-metrics.json` and `/tmp/otel-events.json`.
+- **BMP:** the gateways' base config makes FRR report the VPN and EVPN routes to a small BMP
+  station on the core (`cmd/bmpstation`, port 5000), which serves its current tables as JSON
+  on `http://core:5001`.
 - **Leaves** mirror metal-core's SONiC template (auto RTs, one tenant VRF per machine port).
   **Machines** announce their IPs via BGP to the leaf, as in metal-stack.
 - **`labnode`** (`cmd/labnode`) is every node's entrypoint:
@@ -122,6 +125,8 @@ Routing tables of every node: [Routing tables](lab-routing.md).
 | `TestMetrics` | every gateway's `/healthz` answers 200 (locator announced), `/metrics` reports it healthy with its sessions, L3VNIs, SIDs and remote prefixes; `TestDrain` and `TestWithdrawOnGrayFailure` also check both endpoints (drained: 200; withdrawn: 503, counted) |
 | `TestOpenTelemetry` | every gateway's metrics (healthy) and its "locator announced" event arrive at the Collector on the core |
 | `TestOpenTelemetryCollectorOutage` | the Collector hangs (stopped process): the gateway keeps reconciling, stays healthy and can be drained; once it runs again, events arrive again |
+| `TestBMP` | every gateway's FRR reports to the station: the remote partitions' VPN routes, from both exits and as selected, and the own fabric's type-5 host routes |
+| `TestBMPWithdrawalAndStationOutage` | a route is withdrawn while the station hangs: the gateways aren't affected, the station learns of it afterwards, and of its return |
 | `TestType5Hygiene` | the gateways' type-5 routes of remote prefixes carry the L3VNI's route target and the partition's site of origin, but no DCI RT or other community from the VPN |
 | `TestSiteOfOriginNotExported` | gw-a1 announces its aggregate afresh, marked with the own site of origin (by hand): it never reaches the VPN, gw-a2's path carries the traffic; without the mark it is exported again |
 | `TestControllerStitchesTenant2` | every gateway stitches tenant 2 as set by dci-controller: `status` shows its group and derived route target, `/metrics` one API network |
@@ -156,5 +161,6 @@ docker exec clab-open-dci-gw-a1 open-dci status -c /etc/open-dci/config.yaml
 docker exec clab-open-dci-gw-a1 wget -qO- localhost:9469/metrics   # also /healthz
 docker exec clab-open-dci-gw-a1 vtysh -c 'show bgp ipv4 vpn'
 docker exec clab-open-dci-core tail -n 5 /tmp/otel-events.json     # exported events
+docker exec clab-open-dci-core wget -qO- localhost:5001               # routes reported with BMP
 docker logs clab-open-dci-gw-a1        # labnode + open-dci output (FRR's own logs don't show here)
 ```

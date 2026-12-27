@@ -37,9 +37,10 @@ website:          ## build the website (website/build); needs Node and npm
 website-serve:    ## serve the website locally with live reload
 	cd website && npm ci && npm start
 
-labnode:          ## static container entrypoint used by all lab nodes, and the fake metal-apiserver
+labnode:          ## static container entrypoint used by all lab nodes, the fake metal-apiserver, the BMP station
 	CGO_ENABLED=0 go build -o $(BIN)/labnode ./lab/cmd/labnode
 	CGO_ENABLED=0 go build -o $(BIN)/fakeapi ./lab/cmd/fakeapi
+	CGO_ENABLED=0 go build -o $(BIN)/bmpstation ./lab/cmd/bmpstation
 
 FRR_IMAGE ?= quay.io/frrouting/frr:10.4.1
 LAB_IMAGE := open-dci-lab:frr-10.4.1
@@ -57,7 +58,7 @@ lab-check:        ## all e2e tests against the running lab (~5 min)
 # anything (control and data plane, isolation, health, metrics, status, the
 # controller and the API). For every PR and local work; failover, drain,
 # withdrawal, self-healing and filter tests run in the full lab-check.
-QUICK_TESTS := TestControllerStitchesTenant2|TestAPI|TestAPIConflictsSetAside|TestApplyKeepsSIDs|TestControlPlane|TestDataPlane|TestMTU|TestTenantIsolation|TestNoFallThrough|TestGatewaysHealthy|TestMetrics|TestOpenTelemetry|TestStatusRoutes|TestType5Hygiene|TestBothPathsSameSID|TestGatewaysPeerWithTheirExit|TestGatewaysAreNotTransit|TestFabricHasNoTransportRoutes|TestCoreAnnouncesPerVRF|TestExitLadder|TestAggregation
+QUICK_TESTS := TestControllerStitchesTenant2|TestAPI|TestAPIConflictsSetAside|TestApplyKeepsSIDs|TestControlPlane|TestDataPlane|TestMTU|TestTenantIsolation|TestNoFallThrough|TestGatewaysHealthy|TestMetrics|TestOpenTelemetry|TestBMP|TestStatusRoutes|TestType5Hygiene|TestBothPathsSameSID|TestGatewaysPeerWithTheirExit|TestGatewaysAreNotTransit|TestFabricHasNoTransportRoutes|TestCoreAnnouncesPerVRF|TestExitLadder|TestAggregation
 
 lab-check-quick:  ## the quick, non-disruptive e2e subset (~1-2 min)
 	go test -tags e2e -count=1 -v -timeout 15m -run '^($(QUICK_TESTS))$$' ./lab/

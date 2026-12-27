@@ -29,6 +29,7 @@ const sidebars: SidebarsConfig = {
       'status',
       'metrics',
       'opentelemetry',
+      'bmp',
       'api',
       'health-and-failover',
       'maintenance',

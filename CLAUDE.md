@@ -84,6 +84,9 @@ Scope decisions, which should not be revisited without the user:
     answer via `/run/fakeapi/` on the core, and stop the controller with `pkill -STOP`.
   - The core also runs an OpenTelemetry Collector (`otelcol`, copied into the lab image from
     the version pinned in `lab/Dockerfile`), which writes the gateways' exports to `/tmp/otel-*.json`.
+  - BMP comes from FRR, not from open-dci: the gateways' base config has `bmp targets`
+    (`-M bmp` in `lab/daemons`), the core runs `lab/cmd/bmpstation` (`lab/internal/bmp`; its
+    tables as JSON on `:5001`). `pre-policy` stays empty without `soft-reconfiguration inbound`.
   - e2e tests: `lab/*_test.go`, build tag `e2e`.
 - Documentation comes in two parts:
   - `website/`: the **user** documentation (Docusaurus, published to GitHub Pages by

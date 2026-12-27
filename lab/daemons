@@ -4,6 +4,7 @@ bfdd=yes
 vtysh_enable=yes
 zebra_options="  -A 127.0.0.1 -s 90000000"
 mgmtd_options="  -A 127.0.0.1"
-bgpd_options="   -A 127.0.0.1"
+# -M bmp: the BGP Monitoring Protocol, used by the gateways (bmp targets)
+bgpd_options="   -A 127.0.0.1 -M bmp"
 staticd_options="-A 127.0.0.1"
 bfdd_options="   -A 127.0.0.1"
