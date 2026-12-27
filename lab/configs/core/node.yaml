@@ -23,3 +23,5 @@ sidecars:
   - [/usr/local/bin/fakeapi, -listen, ":8080", -f, /etc/fakeapi/networks.yaml]
   - [/usr/local/bin/dci-controller, -c, /etc/dci-controller/config.yaml]
   - [/usr/local/bin/otelcol, --config, /etc/otelcol/config.yaml]
+  # the BMP station the gateways' FRR reports its routes to (JSON: http://core:5001)
+  - [/usr/local/bin/bmpstation, -listen, ":5000", -http, ":5001"]

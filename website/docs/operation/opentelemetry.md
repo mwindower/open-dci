@@ -65,6 +65,4 @@ most every 5 minutes. When it stops, it sends what is queued, for at most 3 seco
 
 ## Routes
 
-open-dci doesn't export individual BGP routes. For those, FRR has the BGP Monitoring
-Protocol ([BMP](https://docs.frrouting.org/en/latest/bmp.html)), which belongs into the
-gateway's base configuration; it isn't tested with open-dci.
+open-dci doesn't export individual BGP routes. FRR does, with [BMP](bmp.md).

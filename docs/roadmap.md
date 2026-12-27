@@ -9,6 +9,7 @@
 | 2.5 | Failure detection: BFD on the gateway's, exit's, spine's and core's sessions (base configs, [measured](performance.md)), locator withheld until End-of-RIB and withdrawn while unhealthy | done |
 | 3 | Operations: Prometheus metrics and health endpoint (`run --listen`) | done |
 | 3.1 | OpenTelemetry export (OTLP/HTTP) of metrics and events from open-dci; dci-controller and traces not yet | done |
+| 3.2 | BMP from the gateways' FRR (base config): documented and tested in the lab | done |
 | 3.1 | Multi-site config ([Adding partitions and networks](https://mwindower.github.io/open-dci/docs/operation/adding-partitions-and-networks)): shared inventory file, VPN route reflectors with `bgp listen range` | |
 | 2.2 | Redundant gateway pairs: anycast locator, unique loopbacks, pinned SIDs (`networks[].sid`), failover tests | done |
 | 2.3 | SRv6 domain edge: gateway ingress filter (nftables), exit edge ACLs in the lab, no fall-through in tenant VRFs, forged-packet tests | done |
