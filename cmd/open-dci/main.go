@@ -22,6 +22,7 @@ import (
 	"github.com/mwindower/open-dci/internal/frr"
 	"github.com/mwindower/open-dci/internal/gateway"
 	"github.com/mwindower/open-dci/internal/metrics"
+	"github.com/mwindower/open-dci/internal/telemetry"
 )
 
 // version is set at build time (-ldflags "-X main.version=...").
@@ -54,6 +55,10 @@ API flags (run):
   --api-token-file FILE    bearer token every API call must carry (required)
   --api-tls-cert FILE      serve TLS with this certificate (default: plaintext h2c)
   --api-tls-key FILE       ... and key
+
+OpenTelemetry (run): metrics and events go to an OTLP/HTTP endpoint if
+  OTEL_EXPORTER_OTLP_ENDPOINT is set, e.g. http://collector:4318; the other
+  standard OTEL_* variables apply too.
 
 Common flags:
   -c FILE               config file (default /etc/open-dci/config.yaml)
@@ -137,8 +142,19 @@ func main() {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
 		log.Info("open-dci started", "version", version, "config", *cfgPath, "interval", *interval, "loopback", cfg.Gateway.Loopback())
-		if *listen != "" {
+		if *listen != "" || serveAPI || telemetry.Enabled() {
 			gw.Monitor = &gateway.Monitor{}
+		}
+		if telemetry.Enabled() {
+			stop, err := telemetry.Start(ctx, gw.Monitor, version, cfg.Gateway.Loopback().String(), log)
+			if err != nil {
+				// the gateway works without it: log, don't stop
+				log.Error("OpenTelemetry export disabled", "err", err)
+			} else {
+				defer stop()
+			}
+		}
+		if *listen != "" {
 			srv := &http.Server{Addr: *listen, Handler: metrics.Handler(gw.Monitor, version)}
 			limitServer(srv)
 			go func() {
@@ -151,9 +167,6 @@ func main() {
 			defer srv.Close()
 		}
 		if serveAPI {
-			if gw.Monitor == nil {
-				gw.Monitor = &gateway.Monitor{}
-			}
 			srv, err := apiServer(*apiListen, *apiToken, *apiCert, *apiKey, gw, log)
 			if err != nil {
 				fatal(err)

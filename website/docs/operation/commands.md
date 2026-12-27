@@ -27,4 +27,6 @@ Common flags:
 `run` is meant to run permanently, as a service or as a sidecar next to FRR. It retries until
 FRR is up, and it re-applies its configuration whenever the base system (e.g. a
 configuration management running `frr-reload.py`) removes it. In the lab, that takes one
-interval. With `--listen` it serves [metrics and its health](metrics.md) over HTTP.
+interval. With `--listen` it serves [metrics and its health](metrics.md) over HTTP; with
+`OTEL_EXPORTER_OTLP_ENDPOINT` set it exports metrics and events with
+[OpenTelemetry](opentelemetry.md).

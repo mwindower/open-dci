@@ -17,7 +17,9 @@ interfaces:
   - {name: swp8, mtu: 9216}
 # metal-stack's side of the lab, on the management network: the fake
 # metal-apiserver (http://core:8080) and dci-controller, which sets the gateways
-# their networks through their API (configs/core/dci-controller.yaml)
+# their networks through their API (configs/core/dci-controller.yaml). Also the
+# OpenTelemetry Collector the gateways export to (http://core:4318)
 sidecars:
   - [/usr/local/bin/fakeapi, -listen, ":8080", -f, /etc/fakeapi/networks.yaml]
   - [/usr/local/bin/dci-controller, -c, /etc/dci-controller/config.yaml]
+  - [/usr/local/bin/otelcol, --config, /etc/otelcol/config.yaml]

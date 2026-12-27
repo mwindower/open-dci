@@ -52,7 +52,9 @@ Scope decisions, which should not be revisited without the user:
   `dci.conf.tpl`, parser, drift/removals, vtysh. `internal/kernel`: netlink.
   `internal/gateway`: reconcile, pre-flight, screening of API networks, status,
   `Monitor`. `internal/metrics`: `/metrics` and `/healthz` (`run --listen`), served from
-  what `run` last published.
+  what `run` last published. `internal/telemetry`: OpenTelemetry export (OTLP/HTTP, off
+  unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set) of the same metrics (Prometheus bridge) and
+  of events (the changes between two `Monitor` snapshots). It must never block `run`.
   The gateway API: `api/opendci/v1/gateway.proto` (generated code committed; `make proto`,
   CI runs `make proto-check`), served by `internal/api` (`run --api-listen`, bearer token,
   connect-go: gRPC, gRPC-Web, Connect, reflection); the networks live per owner in
@@ -80,6 +82,8 @@ Scope decisions, which should not be revisited without the user:
     (`configs/core/dci-controller.yaml`, every 2 s, `/metrics` on `:9471`). Its route
     target is derived (`65535:26782482`, from `tenant-2/main`); tests change metal-apiserver's
     answer via `/run/fakeapi/` on the core, and stop the controller with `pkill -STOP`.
+  - The core also runs an OpenTelemetry Collector (`otelcol`, copied into the lab image from
+    the version pinned in `lab/Dockerfile`), which writes the gateways' exports to `/tmp/otel-*.json`.
   - e2e tests: `lab/*_test.go`, build tag `e2e`.
 - Documentation comes in two parts:
   - `website/`: the **user** documentation (Docusaurus, published to GitHub Pages by

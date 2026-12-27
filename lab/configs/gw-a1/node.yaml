@@ -17,6 +17,9 @@ interfaces:
 # open-dci reconciles continuously; --listen serves Prometheus metrics (/metrics)
 # and the health (/healthz) on port 9469, --api-listen the gRPC API on 9470, where
 # the core's dci-controller sets tenant 2 (plaintext on the lab's management network)
+# The OTEL_ variables export metrics and events to the OpenTelemetry Collector on
+# the core (metrics every 2 s instead of every 60 s, so the tests don't wait).
 sidecars:
-  - [/usr/local/bin/open-dci, run, -c, /etc/open-dci/config.yaml, --listen, ":9469",
+  - [/usr/bin/env, "OTEL_EXPORTER_OTLP_ENDPOINT=http://core:4318", OTEL_METRIC_EXPORT_INTERVAL=2000,
+     /usr/local/bin/open-dci, run, -c, /etc/open-dci/config.yaml, --listen, ":9469",
      --api-listen, ":9470", --api-token-file, /etc/open-dci/api-token]

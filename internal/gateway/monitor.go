@@ -10,6 +10,10 @@ import (
 // readers get a copy, so they never call into FRR themselves and a scrape
 // costs nothing.
 type Monitor struct {
+	// OnChange, if set (before Run starts), is called after every update with
+	// the state before and after it, from Run's goroutine: it must not block.
+	OnChange func(old, new Snapshot)
+
 	mu   sync.Mutex
 	snap Snapshot
 }
@@ -38,6 +42,7 @@ type Snapshot struct {
 	// Counters since start.
 	Reconciles, ReconcileErrors uint64
 	Applies                     uint64 // reconciles that applied missing lines
+	LastApplied                 int    // how many lines the last of them applied
 	Removals                    uint64 // reconciles that removed stale lines
 	Withdrawals                 uint64 // health checks that withdrew the gateway
 	BestPathRecoveries          uint64 // prefixes without best path whose selection Run re-ran
@@ -63,8 +68,13 @@ func (m *Monitor) update(f func(*Snapshot)) {
 		return
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	old := m.snap
 	f(&m.snap)
+	cur := m.snap
+	m.mu.Unlock()
+	if m.OnChange != nil {
+		m.OnChange(old, cur)
+	}
 }
 
 // Stale reports whether the status is too old to be trusted: Run collects it
@@ -116,6 +126,7 @@ func (g *Gateway) observe(res Result, err error, state, reason string) {
 		s.Locator, s.Reason = state, reason
 		if res.Applied {
 			s.Applies++
+			s.LastApplied = len(res.Missing)
 		}
 		if res.Removed != "" {
 			s.Removals++
