@@ -8,7 +8,7 @@ dci-controller sets from metal-apiserver's labelled networks
 next steps and is not implemented, except where it says so.
 
 > [!NOTE]
-> Statements about metal-stack internals (metal-api, metal-core, metal-networker,
+> Statements about metal-stack internals (metal-apiserver, metal-core, metal-networker,
 > metal-roles) reflect the general architecture of metal-stack, not a review of its code.
 > Check them against the version in use before building on them.
 
@@ -16,8 +16,8 @@ next steps and is not implemented, except where it says so.
 
 | metal-stack component | Role for open-dci |
 |---|---|
-| metal-api | a new **network stitch** entity (which private networks belong together); IPAM for the locators and loopbacks |
-| `dci-controller` (new) | renders each gateway's `open-dci.yaml` from metal-api and ships it |
+| metal-apiserver | a new **network stitch** entity (which private networks belong together); IPAM for the locators and loopbacks |
+| `dci-controller` (new) | renders each gateway's `open-dci.yaml` from metal-apiserver and ships it |
 | metal-networker | renders the gateway's base FRR config, like a firewall's |
 | metal-roles (Ansible) | the exits and the core: static, per partition |
 | metal-core | unchanged |
@@ -27,7 +27,7 @@ next steps and is not implemented, except where it says so.
 
 A gateway has a lot in common with a metal-stack firewall:
 - a bare-metal machine with an image;
-- an EVPN VTEP whose FRR base config is rendered from metal-api data;
+- an EVPN VTEP whose FRR base config is rendered from metal-apiserver data;
 - attached to the underlay, and optionally to a provider network: the DCI network, much
   like the internet network.
 
@@ -35,7 +35,7 @@ But it differs in a way that matters:
 - A firewall belongs to one tenant project and that project's private network.
 - A gateway is provider infrastructure shared by many tenants.
 - Its tenant VRFs come and go at runtime without a new machine allocation. open-dci
-  provisions them itself, so metal-api never attaches tenant networks to the machine.
+  provisions them itself, so metal-apiserver never attaches tenant networks to the machine.
 
 So the proposal separates the machine from the intent.
 
@@ -50,10 +50,10 @@ So the proposal separates the machine from the intent.
   - BFD towards both exits
   - `no zebra nexthop kernel enable`
   - the same ASN for both gateways of a pair
-- metal-api's IPAM assigns the partition's locator (one `/48` from a provider block) and
+- metal-apiserver's IPAM assigns the partition's locator (one `/48` from a provider block) and
   each gateway's loopback.
 
-**The intent: a network stitch in metal-api.**
+**The intent: a network stitch in metal-apiserver.**
 - It names the private networks, one per partition, that form one tenant network. It is
   scoped to a project; stitching across projects isn't possible by default.
 - Its route target is derived from its ID ([Route targets](metal-stack-controller.md#deriving-route-targets)).
@@ -128,7 +128,7 @@ the partition's static network.
 3. **The network stitch entity**, which the `dci-controller` then reads instead of labels,
    or a shared inventory file distributed to all gateways
    ([Keeping the locations in sync](roadmap.md#keeping-the-locations-in-sync)).
-4. **The gateway role** in metal-api and metal-networker, and the exit role in metal-roles.
+4. **The gateway role** in metal-apiserver and metal-networker, and the exit role in metal-roles.
 
 ## Open questions
 
@@ -137,7 +137,7 @@ the partition's static network.
 - **Quotas:** stitches and stitched prefixes per project.
 - **Permissions:** who may stitch networks, and whether stitching across projects is ever
   allowed (not by default).
-- **Several metal-api instances:** route targets must be unique across them, e.g. by hashing
+- **Several metal-apiserver instances:** route targets must be unique across them, e.g. by hashing
   `<instance>/<project>/<stitch>`.
 - **Capacity:** placing tenants on gateway groups (sharding) when one pair isn't enough
   ([Capabilities](scaling.md#scaling-bandwidth)).

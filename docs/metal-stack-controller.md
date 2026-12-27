@@ -109,7 +109,7 @@ private networks of a project automatically was implemented once and dropped: a 
 networks in one partition are usually separate on purpose.
 
 The VRF ID of a designated anchor network as the RT local part was considered and dropped:
-it is unique within one metal-api without hashing, but the RT depends on the anchor network
-staying alive, and it isn't unique across several metal-api instances.
+it is unique within one metal-apiserver without hashing, but the RT depends on the anchor network
+staying alive, and it isn't unique across several metal-apiserver instances.
 
 The RD doesn't depend on the RT (`<routerID>:<sid>`), so derived RTs need no RD scheme.

@@ -37,7 +37,7 @@ These options build on each other; the second and the networks of the third are 
    and the exits relay the VPN routes, in the lab in a ladder. Among many exits, two route
    servers (accepting every exit with `bgp listen range`) could replace the ladder, so a
    new partition's exits need no change on the others.
-3. **Config from metal-api** (Phase 4). The networks are implemented:
+3. **Config from metal-apiserver** (Phase 4). The networks are implemented:
    [dci-controller](https://mwindower.github.io/open-dci/docs/metal-stack/controller) reads the private networks
    (project, partition, VRF ID, labels) from metal-apiserver and sets every gateway its
    partition's networks through the gateway API; labelled networks become stitched
