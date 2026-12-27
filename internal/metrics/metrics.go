@@ -16,14 +16,21 @@ import (
 	"github.com/mwindower/open-dci/internal/gateway"
 )
 
-// Handler serves /metrics and /healthz for mon.
-func Handler(mon *gateway.Monitor, version string) http.Handler {
+// Registry returns the metrics of mon, plus the Go runtime's and the
+// process's. /metrics serves them, package telemetry exports them.
+func Registry(mon *gateway.Monitor, version string) *prometheus.Registry {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		&collector{mon: mon, version: version, now: time.Now},
 	)
+	return reg
+}
+
+// Handler serves /metrics and /healthz for mon.
+func Handler(mon *gateway.Monitor, version string) http.Handler {
+	reg := Registry(mon, version)
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

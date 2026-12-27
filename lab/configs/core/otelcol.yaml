@@ -1,0 +1,22 @@
+# The OpenTelemetry Collector on the core: it receives the gateways' metrics
+# and events (OTLP over HTTP, plaintext on the lab's management network) and
+# writes them as JSON lines, which the e2e tests read. In production, export to
+# your own backend instead.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: "[::]:4318"
+exporters:
+  file/metrics:
+    path: /tmp/otel-metrics.json
+    rotation: {max_megabytes: 10, max_backups: 1}   # a lab may run for days
+  file/events:
+    path: /tmp/otel-events.json
+    rotation: {max_megabytes: 10, max_backups: 1}
+service:
+  telemetry:
+    metrics: {level: none}   # the collector's own metrics aren't needed
+  pipelines:
+    metrics: {receivers: [otlp], exporters: [file/metrics]}
+    logs: {receivers: [otlp], exporters: [file/events]}

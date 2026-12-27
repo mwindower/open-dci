@@ -11,6 +11,7 @@ internal/frr/        rendering (dci.conf.tpl), running-config parser, drift/remo
 internal/kernel/     netlink primitives: veth, MTU path discovery, ip rules, sysctls
 internal/gateway/    reconcile loop, pre-flight checks, status, Monitor (what run publishes)
 internal/metrics/    /metrics (Prometheus) and /healthz from the Monitor
+internal/telemetry/  OpenTelemetry export (OTLP/HTTP) of the metrics and of events, from the Monitor
 internal/api/        the gateway API server (run --api-listen)
 internal/controller/ dci-controller: rounds, pushes, metrics
 internal/metalstack/ metal-apiserver: mapping (labels → networks), client, fakeapi (the lab's server), metalstacktest (unit tests)

@@ -53,6 +53,8 @@ documentation: [Security analysis](https://github.com/mwindower/open-dci/blob/ma
   only `CAP_NET_ADMIN` and FRR's `frrvty` group. The container image needs `--privileged`
   (it writes `net.*` sysctls).
 - Keep `/metrics` and `/healthz` (`--listen`) on localhost or a management address.
+- The [OpenTelemetry](opentelemetry.md) export contains names of tenant VRFs, peers and
+  addresses: use an `https://` endpoint, or a management network.
 
 **BGP between partitions**
 - Every partition can announce any stitched network's prefixes. Use `aggregates` (exact

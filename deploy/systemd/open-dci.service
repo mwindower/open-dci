@@ -18,6 +18,9 @@ Wants=network-online.target frr.service
 #   --api-listen <mgmt-ip>:9470 --api-token-file /etc/open-dci/api-token
 # (token file: root:root, mode 0600)
 #   [--api-tls-cert /etc/open-dci/tls.crt --api-tls-key /etc/open-dci/tls.key]
+# Optional: OpenTelemetry export, e.g. OTEL_EXPORTER_OTLP_ENDPOINT=https://collector:4318
+# (mode 0600 if it contains credentials)
+EnvironmentFile=-/etc/open-dci/environment
 ExecStart=/usr/local/bin/open-dci run -c /etc/open-dci/config.yaml --listen 127.0.0.1:9469
 Restart=always
 RestartSec=5

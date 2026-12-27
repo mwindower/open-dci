@@ -3,7 +3,8 @@
 `run --listen ADDR` (e.g. `:9469`, off by default) serves two endpoints. Both answer from
 what `run` collected last: after every reconcile, at least once per interval (`-i`), `run`
 collects the same status as `open-dci status`. A scrape never calls into FRR. The endpoints
-have no authentication: bind them to a management address or filter the port.
+have no authentication: bind them to a management address or filter the port. To push
+metrics and events instead, see [OpenTelemetry](opentelemetry.md).
 
 **`GET /healthz`** answers `200` if the gateway is healthy by the same rules as the exit
 code of `status` (a drained gateway is healthy), `503` otherwise. The body says why:
