@@ -80,5 +80,22 @@ reception. It computes the hash in software, from the flow label or the inner he
 queue still touches every packet, so RPS raises the limit but doesn't remove it. open-dci doesn't
 configure RSS or RPS; both belong to the base system.
 
+Recommendation:
+
+1. Prefer RSS: if the NIC spreads the SRv6 packets over its queues, RPS only adds work.
+2. Otherwise use RPS on the uplinks, starting with 4 physical cores next to the receiving
+   one, on the NIC's NUMA node. The value is a hexadecimal CPU mask, e.g. for CPUs 4–7:
+
+   ```sh
+   for q in /sys/class/net/<uplink>/queues/rx-*/rps_cpus; do echo f0 > $q; done
+   ```
+
+   It doesn't survive a reboot; make it part of the base system's configuration.
+3. Measure before planning with a number. On a laptop without a NIC, 4 cores forwarded about
+   four times as much as one, and 8 hardly more than 4
+   ([example](throughput.md#example-rps-on-a-laptop)).
+
+A single flow stays on one core either way.
+
 None of this is measured on server hardware yet. The [benchmark](throughput.md) reports packets per
 second, per core, and how the packets spread over the cores.

@@ -38,6 +38,11 @@ func (d *DUT) Stats() (*Stats, error) {
 	s := &Stats{Time: time.Now()}
 	if c := l.Attrs().Statistics; c != nil {
 		s.RxPackets, s.TxPackets, s.RxDropped = c.RxPackets, c.TxPackets, c.RxDropped+c.RxMissedErrors
+		if l.Type() == "veth" {
+			// what a veth drops on sending didn't fit into its peer's short
+			// ring: the DUT forwarded it, the generator's side was too slow
+			s.TxPackets += c.TxDropped
+		}
 	}
 	stat, err := os.ReadFile("/proc/stat")
 	if err != nil {

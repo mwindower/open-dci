@@ -100,3 +100,28 @@ It checks that the tool and the data path work, and compares modes or kernels on
 machine. It says **nothing about a server**: there is no NIC, no driver and no receive hashing,
 and other load, power profile and SMT siblings change the result. Use an idle machine
 on mains power.
+
+### Example: RPS on a laptop
+
+Default VRF mode, 64 B, one tenant, 1024 flows, kernel 7.3.9. One slow core (3.3 GHz)
+receives everything (`-dut-cpu 23`) and RPS spreads the packets over 2, 4 or 8 slow
+cores (`-rps-cpus 4-5`, `4-7`, `4-11`); the fast cores send (`-cpus 1-3,13-15`). Forwarded while the
+generator offers as much as it can (rate `max`), lowest and highest run, measured with the
+cheaper ingress filter of [#18](https://github.com/mwindower/open-dci/pull/18):
+
+| Forwarding cores | encap | decap | Runs |
+|---|---|---|---|
+| 1, no RPS | 0.38–0.42 Mpps | 0.41–0.44 Mpps | 6 |
+| 2, and one receiving | 0.90–0.91 Mpps | 0.89–0.94 Mpps | 2 |
+| 4, and one receiving | 1.63–2.01 Mpps | 1.45–1.76 Mpps, one outlier of 0.50 | 6 |
+| 8, and one receiving | 1.81–1.99 Mpps | 1.75–1.94 Mpps | 6 |
+
+RPS scales up to about 4 cores. Beyond that, the receiving core is probably the limit (at about
+2 Mpps here): most of the lost packets never got past its receive ring.
+
+These are peaks under overload, **not rates to plan with**: with RPS, about half to three
+quarters of the offered packets were lost. A loss-free rate (`-loss 0.1`) could not be determined this way: two rounds of the
+same search differed by up to a factor of four (4 cores: 0.42 and 1.29 Mpps encap). A
+veth's receive ring only holds 256 packets, so any short pause of the receiving thread
+loses some, and one such pause sends the search in the wrong direction. That needs
+two servers.
