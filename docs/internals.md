@@ -334,6 +334,15 @@ with the own source, and pass prerouting a second time with the VRF device as in
 interface, so both are exempt as well; forged packets from the DCI network
 reach the default VRF through the other end (`dci0`) and are dropped there.
 
+The filter runs for every packet, in DCI-network mode up to three times for IPv6, so it is
+built to be cheap (`internal/kernel/nft.go`): a rule first compares the address it is about, only the
+bytes its prefix covers, and the interface names last. In DCI-network mode the first two rules skip the passes on
+`dci1` and on the transport VRF's device (`iif <index> accept`). They can't find anything:
+a packet on the VRF device was checked right before on the interface it arrived on, and
+`dci1` only carries what the default VRF sends; whatever turns around towards the own
+locator or loopback comes back through `dci0`. The skip rules match the interface index, so after the
+device is recreated they don't match until the next reconcile, and all rules apply.
+
 `gateway.vxlanSources` adds an IPv4 rule (table `ip open-dci`; the SRv6 rules live in `ip6
 open-dci`): UDP 4789 from a source outside the listed prefixes is dropped
 (`vxlan-from-outside`). Linux VXLAN devices accept any sender for a known VNI (there is no
