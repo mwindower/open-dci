@@ -15,7 +15,7 @@ is on the [roadmap](roadmap.md)).
 | BGP sessions per gateway | 1 per exit it is attached to (the lab: 2) | Gateways only peer with their exits; the exits relay the VPN routes between the partitions (a ladder in the lab; mesh or route servers, see [Configuration](https://mwindower.github.io/open-dci/docs/getting-started/requirements)). A full mesh between gateways (`peers[].address`) is still possible. |
 | VNIs | 24 bit | VXLAN. VNIs are local to a partition, so they don't add up. |
 | VPN prefixes per peer | `maxPrefixes`, default 10000 per address family | Safety net; exceeding it tears the session down. With `aggregates`, a partition announces one route per range instead of one per machine. |
-| Throughput | CPU-bound, not measured on server hardware yet | Encap and decap are done by the Linux kernel in software (no XDP, no offload); see [scaling bandwidth](#scaling-bandwidth) and the [benchmark](throughput.md). |
+| Throughput | CPU-bound; about 0.2 Mpps per core in the default VRF, 0.12 in a DCI network ([older server CPU, 64 B, no NIC](throughput.md#results-one-server-without-its-nic)) | Encap and decap are done by the Linux kernel in software (no XDP, no offload); see [scaling bandwidth](#scaling-bandwidth) and the [benchmark](throughput.md). |
 | Overhead per packet | +64 B (IPv6 header 40 B + SRH with one segment 24 B), +50 B more in a DCI network | Every hop must fit tenant MTU + overhead; open-dci validates and raises the DCI devices. |
 | Reconcile | every 10 s (`run -i`) | Each run reads the whole FRR running-config; its cost grows with the number of networks. |
 
@@ -91,11 +91,13 @@ Recommendation:
    ```
 
    It doesn't survive a reboot; make it part of the base system's configuration.
-3. Measure before planning with a number. On a laptop without a NIC, 4 cores forwarded about
-   four times as much as one, and 8 hardly more than 4
-   ([example](throughput.md#example-rps-on-a-laptop)).
+3. Measure before planning with a number. On a server's CPU, without a NIC, RPS scaled
+   about linearly up to 4 cores ([results](throughput.md#results-one-server-without-its-nic));
+   on a laptop, 8 hardly forwarded more than 4.
+4. In a DCI network, leave headroom: with RPS, overload makes the throughput drop well below
+   the loss-free rate.
 
 A single flow stays on one core either way.
 
-None of this is measured on server hardware yet. The [benchmark](throughput.md) reports packets per
+None of this is measured with a real NIC yet. The [benchmark](throughput.md) reports packets per
 second, per core, and how the packets spread over the cores.

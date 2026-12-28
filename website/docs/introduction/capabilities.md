@@ -25,7 +25,7 @@
 | Stitched networks per gateway | up to 65535 by design; practically fewer, not measured yet |
 | Partitions (gateway pairs) | 65536 with the default locator plan |
 | BGP sessions per gateway | one per exit it is attached to |
-| Throughput | bound by the gateway's CPU (software forwarding), not measured yet |
+| Throughput | bound by the gateway's CPU (software forwarding); measured on a server's CPU, not with a real network card yet ([results](https://github.com/mwindower/open-dci/blob/main/docs/throughput.md)) |
 | Overhead per packet | 48 B (SRv6), plus 50 B inside a DCI network |
 
 ## Growing bandwidth

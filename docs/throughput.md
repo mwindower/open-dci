@@ -4,8 +4,8 @@ How many packets per second a gateway forwards, and over how many CPUs its traff
 spreads. `dcibench` (`lab/cmd/dcibench`) measures it, between two servers or, as a check of
 the tool, on one machine.
 
-**There is no result from server hardware yet.** Until there is one, [scaling](scaling.md)
-only holds what follows from the design.
+There are [results for a server's CPU](#results-one-server-without-its-nic), but **none with a
+real NIC yet**.
 
 ## What is measured
 
@@ -96,18 +96,57 @@ This runs both sides in a container without network, connected by a veth pair. T
 kernel thread pinned to one CPU (`-dut-cpu`, default: the last), like a NIC with one queue.
 (By default the sending CPUs would do the DUT's work. `dcibench` reports an error if they do.)
 
-It checks that the tool and the data path work, and compares modes or kernels on the same
-machine. It says **nothing about a server**: there is no NIC, no driver and no receive hashing,
-and other load, power profile and SMT siblings change the result. Use an idle machine
-on mains power.
+It measures the kernel's data path on that machine's CPU, and compares modes, kernels or core
+counts. It says **nothing about the NIC**: there is no driver and no receive hashing. Other
+load, power profile and SMT siblings change the result, so use an idle machine. On a server
+image where `/tmp` or Docker get in the way, run the binary in a network namespace of its
+own: `unshare -n -m sh -c 'mount -t sysfs sysfs /sys && ./dcibench local'`.
 
-### Example: RPS on a laptop
+## Results: one server, without its NIC
+
+`dcibench local` on two identical servers with different kernels, December 2026:
+
+- Xeon D-2141I (8 cores, 16 threads, 2.2 GHz, turbo up to 3 GHz), CPU vulnerability
+  mitigations on (PTI, IBRS)
+- kernel 7.3.9 (governor `performance`) and 6.12 (Debian 13, `schedutil`)
+- 64 B, one tenant of 16, 1024 flows, with the cheaper ingress filter of
+  [#18](https://github.com/mwindower/open-dci/pull/18)
+- one core receives everything (`-dut-cpu 7`), RPS spreads the packets over 2 or 4 other
+  physical cores (`-rps-cpus 5-6`, `3-6`), two more send (`-cpus 1,2,9,10`)
+
+The highest rate with at most 0.1 % loss (`-loss 0.1`), in Mpps, encap / decap:
+
+| Mode | Forwarding cores | Kernel 7.3.9 | Kernel 6.12 |
+|---|---|---|---|
+| default VRF | 1, no RPS | 0.20 / 0.20 | 0.23 / 0.23 |
+| | 2, and one receiving | 0.43 / 0.41 | 0.52 / 0.50 |
+| | 4, and one receiving | 0.93–0.94 / 0.80–0.81 | 1.03–1.04 / 0.94–0.95 |
+| DCI network | 1, no RPS | 0.12 / 0.12 | 0.14 / 0.13 |
+| | 2, and one receiving | 0.25 / 0.24 | 0.27 / 0.27 |
+| | 4, and one receiving | 0.49 / 0.45 | 0.54 / 0.54 |
+
+What follows:
+
+- **RPS scales about linearly up to 4 cores**, the most these servers have room for next to
+  the generator. About 1 Mpps in the default VRF takes 5 of the 8 cores, without any headroom.
+- **A DCI network costs 40 to 50 % of the throughput**: each packet passes the stack
+  more often (the veth, the DCI network's VXLAN).
+- **Overload with RPS hurts in a DCI network.** Offered three to seven times the loss-free
+  rate, it forwards much less than that rate: with 2 cores 0.10 instead of 0.25 Mpps (kernel 7.3.9), with 4 cores
+  0.31 instead of 0.49. Probably because new packets and those coming back through the veth
+  share the CPUs' backlog queues, so that packets are dropped after most of the work is done. In the default VRF the
+  rate stays about the same under overload.
+
+The two kernels differ in more than their version (configuration, governor), so the
+difference between the columns can't be attributed to one of them.
+
+## Results: RPS on a laptop
 
 Default VRF mode, 64 B, one tenant, 1024 flows, kernel 7.3.9. One slow core (3.3 GHz)
 receives everything (`-dut-cpu 23`) and RPS spreads the packets over 2, 4 or 8 slow
 cores (`-rps-cpus 4-5`, `4-7`, `4-11`); the fast cores send (`-cpus 1-3,13-15`). Forwarded while the
-generator offers as much as it can (rate `max`), lowest and highest run, measured with the
-cheaper ingress filter of [#18](https://github.com/mwindower/open-dci/pull/18):
+generator offers as much as it can (rate `max`), lowest and highest run, with the same
+ingress filter:
 
 | Forwarding cores | encap | decap | Runs |
 |---|---|---|---|
@@ -116,12 +155,10 @@ cheaper ingress filter of [#18](https://github.com/mwindower/open-dci/pull/18):
 | 4, and one receiving | 1.63–2.01 Mpps | 1.45–1.76 Mpps, one outlier of 0.50 | 6 |
 | 8, and one receiving | 1.81–1.99 Mpps | 1.75–1.94 Mpps | 6 |
 
-RPS scales up to about 4 cores. Beyond that, the receiving core is probably the limit (at about
-2 Mpps here): most of the lost packets never got past its receive ring.
+More than 4 cores hardly help: the receiving core is probably the limit then (at about 2 Mpps
+here), as most of the lost packets never got past its receive ring.
 
-These are peaks under overload, **not rates to plan with**: with RPS, about half to three
-quarters of the offered packets were lost. A loss-free rate (`-loss 0.1`) could not be determined this way: two rounds of the
-same search differed by up to a factor of four (4 cores: 0.42 and 1.29 Mpps encap). A
-veth's receive ring only holds 256 packets, so any short pause of the receiving thread
-loses some, and one such pause sends the search in the wrong direction. That needs
-two servers.
+These are peaks under overload, **not rates to plan with**. A loss-free rate could not be
+determined on the laptop: two rounds of the same search differed by up to a factor of four.
+A veth's receive ring only holds 256 packets, so any short pause of the receiving thread
+loses some. On the idle servers above the search was stable.
