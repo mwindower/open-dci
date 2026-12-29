@@ -1,11 +1,11 @@
 # Alternatives
 
 Which other products and projects can stitch tenant VRFs across EVPN/VXLAN fabrics with
-SRv6 L3VPN (EVPN type-5 ↔ VPNv4/v6 with an SRv6 SID), and whether Cilium can. Why open-dci
-looks the way it does: [Design decisions](https://mwindower.github.io/open-dci/docs/introduction/design-decisions).
+SRv6 L3VPN (EVPN type-5 ↔ VPNv4/v6 with an SRv6 SID), and whether Cilium, OpenPERouter or
+Telekom's network-operator can. Why open-dci looks the way it does: [Design decisions](https://mwindower.github.io/open-dci/docs/introduction/design-decisions).
 
-State as of October 2026, taken from vendor documentation. None of it has been tested in
-the lab.
+State as of October 2026 (OpenPERouter, network-operator and grout: December 2026), taken
+from vendor documentation and, for OpenPERouter and network-operator, their source. None of it has been tested in the lab.
 
 ## Vendor gateways
 
@@ -36,6 +36,10 @@ None of these is a turnkey gateway.
   switches?").
 - **VPP (fd.io).** A fast data plane with SRv6 and VXLAN; the control plane (e.g. linux-cp
   plus FRR) is up to you.
+- **grout (DPDK).** A fast data plane that FRR can program instead of the kernel
+  (`dplane_grout`). It has SRv6 encapsulation and local SIDs; whether it covers everything
+  open-dci needs (EVPN L3VNIs and SRv6 L3VPN in one VRF) hasn't been checked. It would be a
+  data plane besides stock FRR and the kernel, which is out of scope today.
 - **GoBGP.** Speaks EVPN and SRv6 VPN (Prefix-SID attribute) but has no data plane; the
   kernel or VPP would have to be programmed separately.
 
@@ -58,6 +62,66 @@ anyway. Cilium is complementary: a cluster running Cilium's SRv6 L3VPN could imp
 VPN routes the open-dci gateways export, if route targets and SID format match.
 OVN-Kubernetes has a similar proposal for EVPN on the nodes (OKEP-5088).
 
+## OpenPERouter
+
+[OpenPERouter](https://openperouter.github.io/) can't do this stitching either, although it
+is built from the same parts: FRR, the Linux kernel, EVPN/VXLAN, and SRv6 L3VPN with End.DT46.
+
+It makes a Kubernetes node a provider edge router: pods and services reach a VPN of the
+fabric over a veth and a BGP session on the node. A VPN is *either* an `L3VNI` (EVPN) *or* an
+`L3VPN` (SRv6). Both can exist on a node only in different VRFs; validation rejects them in
+the same one. That is by design: "L3VNI and L3VPN inside the same VRF are strictly
+incompatible with each other" ([SRv6 enhancement](https://github.com/openperouter/openperouter/blob/main/enhancements/srv6.md)).
+Both in one VRF is exactly what a DCI gateway needs. The reason given in the
+[implementation's review](https://github.com/openperouter/openperouter/pull/485) is the
+implementation, not the protocols: both reuse "the same host networking elements".
+
+| | OpenPERouter | open-dci |
+|---|---|---|
+| Runs on | Kubernetes nodes | dedicated gateways at the fabric's exit |
+| Connects | a node's workloads to EVPN or SRv6 | EVPN fabrics to each other through SRv6 |
+| The tenant's machines | need Kubernetes with OpenPERouter | need nothing |
+| Configured by | Kubernetes resources, static files on the host | config file, gateway API |
+| Locator and SIDs | one locator per node, SIDs assigned automatically | shared by the gateways of a partition, SIDs pinned (anycast) |
+
+It would be an alternative if all tenants were Kubernetes clusters: every node would join
+the SRv6 VPN itself, without a gateway. Then every node is part of the SRv6 domain, which
+open-dci keeps away from tenants, and machines without Kubernetes stay outside. Its
+`RawFRRConfig` accepts arbitrary FRR configuration, so the stitching could perhaps be forced,
+but against its validation, and without open-dci's pinned SIDs, aggregates, locator gate and
+edge filter.
+
+The two can be complementary: a cluster with OpenPERouter's `L3VPN` could import the VPN
+routes the open-dci gateways export, if route targets and SID format match (untested).
+
+## network-operator (Das Schiff, Deutsche Telekom)
+
+[das-schiff-network-operator](https://github.com/telekom/das-schiff-network-operator) can't do
+this stitching: its source has no SRv6 and exports nothing to VPNv4/v6. It solves a different
+problem, "EVPN to the host" for Kubernetes clusters on bare metal.
+
+Every node becomes a VTEP of its fabric. A central operator turns Kubernetes resources (`VRF`,
+`Network`, `Inbound`, `Outbound`, `Layer2Attachment`, `BGPPeering`, ...) into a configuration per
+node and rolls it out node by node. Agents apply it to a routing container on the node (CRA),
+which runs FRR on the Linux kernel or 6WIND's commercial vSR.
+
+| | network-operator | open-dci |
+|---|---|---|
+| Runs on | Kubernetes nodes | dedicated gateways at the fabric's exit |
+| Connects | a cluster's nodes, pods and services to the fabric's VRFs | EVPN fabrics to each other through SRv6 |
+| Overlay | EVPN/VXLAN, L2 and L3 | EVPN/VXLAN on one side, SRv6 L3VPN on the other, L3 only |
+| Between VRFs | leaks routes on the node (`import vrf`), filtered | doesn't connect different tenants |
+| Configured by | Kubernetes resources | config file, gateway API |
+| Data plane | Linux kernel or 6WIND vSR | Linux kernel |
+
+It would only be an alternative if all partitions shared one EVPN domain, with the same VNIs
+and route targets and VTEPs that reach each other. Keeping those domains independent is the
+reason for open-dci.
+
+The two can be complementary: network-operator brings a cluster's nodes into a tenant VRF of
+their partition, and open-dci connects that VRF to the other partitions. The gateways would
+see the nodes' type-5 routes like those of any other VTEP (untested).
+
 ## How open-dci differs
 
 - Stock FRR and the Linux kernel on a server, no licence and no ASIC dependency.
@@ -79,4 +143,11 @@ OVN-Kubernetes has a similar proposal for EVPN on the nodes (OKEP-5088).
   [Isovalent Private Networks and Cisco Nexus One](https://isovalent.com/blog/post/isovalent-private-networks-and-cisco-nexus-one-bgp-evpn-integration-for-the-enterprise-data-center/),
   [Cisco solution overview](https://www.cisco.com/c/en/us/products/collateral/networking/cloud-networking/nx-os/isovalent-net-v12n-int-n-one-fabric-so.html),
   [cilium-dbg bpf srv6](https://docs.cilium.io/en/latest/cmdref/cilium-dbg_bpf_srv6/)
+- OpenPERouter: [SRv6 examples](https://openperouter.github.io/docs/examples/srv6examples/),
+  [source](https://github.com/openperouter/openperouter) (commit `6c62f88`, 21 December 2026;
+  the check is `FilterUniqueVRFsForL3VPNs` in `internal/conversion/validate_l3vpn.go`)
+- network-operator: [source](https://github.com/telekom/das-schiff-network-operator) (commit
+  `53886b9`, 28 December 2026; `docs/getting-started/concepts.md`,
+  `config/agent-cra-frr/frr.conf.tpl`)
+- grout: [DPDK/grout](https://github.com/DPDK/grout)
 - OVN-Kubernetes: [OKEP-5088 EVPN](https://ovn-kubernetes.io/okeps/okep-5088-evpn/)
