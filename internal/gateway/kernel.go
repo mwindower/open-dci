@@ -41,7 +41,7 @@ func preflightKernel(cfg *config.Config) error {
 	return nil
 }
 
-// ensureKernel applies the kernel part of the gateway. It is idempotent.
+// EnsureKernel applies the kernel part of the gateway. It is idempotent.
 //
 //   - provisioned L3VNIs: VRF, bridge and VXLAN device per network; in their
 //     tables "unreachable default" (no fall-through to main) and "throw
@@ -59,7 +59,7 @@ func preflightKernel(cfg *config.Config) error {
 //   - the "lookup local" ip rule moved behind the l3mdev rule, so traffic to
 //     the loopback that arrives in the transport VRF crosses the veth instead
 //     of being answered inside the VRF
-func ensureKernel(cfg *config.Config, id frr.Identity) error {
+func EnsureKernel(cfg *config.Config, id frr.Identity) error {
 	if err := preflightKernel(cfg); err != nil {
 		return err
 	}

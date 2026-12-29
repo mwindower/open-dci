@@ -16,7 +16,7 @@
 | 2.4 | No full mesh: gateways peer only with their exit (`peers[].interface`), the exits relay the VPN routes | done |
 | 2.1 | Safety net: per-network prefix allowlists (`prefixes`), inbound route-target filter and `maxPrefixes` per peer | done |
 | 3.2 | Dedicated gateways: provisioned tenant L3VNIs (`networks[].vni`), lab gateways at the exits; the firewall placement removed | done |
-| 3.3 | Scale test for dedicated gateways: number of provisioned VRFs, packets per second | |
+| 3.3 | Scale test for dedicated gateways: number of provisioned VRFs, packets per second. The [benchmark](throughput.md) for the data path exists, with results for a server's CPU; results with a real NIC and the control plane's scale are open | |
 | 4 | metal-stack integration, step 1: networks from metal-apiserver (labelled networks, RTs derived from project and label value, label changes without interruption), no new metal-stack entities; fake API in the lab | done |
 | 4.0.1 | Gateway API (gRPC: networks per owner, persisted) and `dci-controller`, which reconciles metal-apiserver with all gateways; open-dci itself without metal-stack code | done |
 | 4.1 | metal-stack integration, step 2: a network stitch entity, `dci-controller` and gateway role ([proposal](metal-stack-proposal.md)) | |

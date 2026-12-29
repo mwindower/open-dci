@@ -193,7 +193,7 @@ func (g *Gateway) Reconcile() (Result, error) {
 		}
 	}
 	if !g.SkipKernel {
-		if err := ensureKernel(g.Config, res.Identity); err != nil {
+		if err := EnsureKernel(g.Config, res.Identity); err != nil {
 			return res, fmt.Errorf("kernel: %w", err)
 		}
 	}

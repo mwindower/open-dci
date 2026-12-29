@@ -13,6 +13,7 @@ The user documentation is the website, [mwindower.github.io/open-dci](https://mw
 | [Scaling](scaling.md) | scale limits and how bandwidth grows |
 | [dci-controller](metal-stack-controller.md) | the controller round, how networks, SIDs and route targets are derived, label changes in detail |
 | [Failure measurements](performance.md) | packet loss and TCP stalls when a gateway or an exit fails, BFD intervals |
+| [Throughput benchmark](throughput.md) | `dcibench`: packets per second of a gateway's data path, and how they spread over the CPUs |
 | [Lab](lab.md) | what the containerlab lab models, and every e2e test |
 | [Routing tables](lab-routing.md) | which node knows which routes, in both modes |
 | [Development](development.md) | layout, tests, CI, releases |
