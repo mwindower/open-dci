@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/expr"
+	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 )
 
@@ -39,14 +40,11 @@ func (r DropRule) IPv4() bool {
 	return false
 }
 
+// String renders the rule like nft, with the conditions in the order the kernel
+// checks them (exprs). filterDigest is made from it, so a changed order also
+// replaces the rules of a running gateway.
 func (r DropRule) String() string {
 	var f []string
-	if r.IifPrefix != "" {
-		f = append(f, fmt.Sprintf("iifname %q", r.IifPrefix+"*"))
-	}
-	for _, n := range r.ExceptIif {
-		f = append(f, fmt.Sprintf("iifname != %q", n))
-	}
 	ip := "ip6"
 	if r.IPv4() {
 		ip = "ip"
@@ -54,14 +52,20 @@ func (r DropRule) String() string {
 	if r.Saddr.IsValid() {
 		f = append(f, ip+" saddr "+r.Saddr.String())
 	}
-	for _, p := range r.SaddrNot {
-		f = append(f, ip+" saddr != "+p.String())
-	}
 	if r.Daddr.IsValid() {
 		f = append(f, ip+" daddr "+r.Daddr.String())
 	}
+	for _, p := range r.SaddrNot {
+		f = append(f, ip+" saddr != "+p.String())
+	}
 	if r.UDPDport != 0 {
 		f = append(f, fmt.Sprintf("udp dport %d", r.UDPDport))
+	}
+	if r.IifPrefix != "" {
+		f = append(f, fmt.Sprintf("iifname %q", r.IifPrefix+"*"))
+	}
+	for _, n := range r.ExceptIif {
+		f = append(f, fmt.Sprintf("iifname != %q", n))
 	}
 	return strings.Join(append(f, "drop"), " ")
 }
@@ -77,7 +81,13 @@ type FilterCounter struct {
 // digest of the table's whole set, so an unchanged filter is left alone (and
 // keeps its counters); a changed one is replaced in one atomic transaction.
 // No rules of a family deletes its table.
-func EnsureFilter(table string, rules []DropRule) error {
+//
+// IPv6 packets arriving on one of the skip interfaces aren't checked: the
+// caller vouches that the rules can't drop anything there that isn't checked
+// elsewhere. This only saves time, so it fails safe: the interfaces are matched
+// by index, and while one doesn't exist, or was recreated since the last call,
+// its packets pass all rules.
+func EnsureFilter(table string, rules []DropRule, skip ...string) error {
 	var v4, v6 []DropRule
 	for _, r := range rules {
 		if r.IPv4() {
@@ -86,18 +96,38 @@ func EnsureFilter(table string, rules []DropRule) error {
 			v6 = append(v6, r)
 		}
 	}
-	if err := ensureFilter(table, nftables.TableFamilyIPv6, v6); err != nil {
+	if err := ensureFilter(table, nftables.TableFamilyIPv6, v6, ifindexes(skip)); err != nil {
 		return err
 	}
-	return ensureFilter(table, nftables.TableFamilyIPv4, v4)
+	return ensureFilter(table, nftables.TableFamilyIPv4, v4, nil)
 }
 
-func ensureFilter(table string, family nftables.TableFamily, rules []DropRule) error {
+// ifindexes returns the indexes of those interfaces that exist.
+func ifindexes(names []string) []uint32 {
+	var out []uint32
+	for _, n := range names {
+		if l, err := netlink.LinkByName(n); err == nil {
+			out = append(out, uint32(l.Attrs().Index))
+		}
+	}
+	return out
+}
+
+// skipExprs builds: iif index accept.
+func skipExprs(index uint32) []expr.Any {
+	return []expr.Any{
+		&expr.Meta{Key: expr.MetaKeyIIF, Register: 1},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binary.NativeEndian.AppendUint32(nil, index)},
+		&expr.Verdict{Kind: expr.VerdictAccept},
+	}
+}
+
+func ensureFilter(table string, family nftables.TableFamily, rules []DropRule, skip []uint32) error {
 	c, err := nftables.New()
 	if err != nil {
 		return err
 	}
-	digest := filterDigest(rules)
+	digest := filterDigest(rules, skip)
 	t := &nftables.Table{Name: table, Family: family}
 	if cur, err := currentDigest(c, t); err == nil && cur == digest && len(rules) > 0 {
 		return nil
@@ -116,6 +146,9 @@ func ensureFilter(table string, family nftables.TableFamily, rules []DropRule) e
 			Name: "prerouting", Table: t, Type: nftables.ChainTypeFilter,
 			Hooknum: nftables.ChainHookPrerouting, Priority: nftables.ChainPriorityRaw, Policy: &policy,
 		})
+		for _, i := range skip {
+			c.AddRule(&nftables.Rule{Table: t, Chain: ch, Exprs: skipExprs(i), UserData: []byte(digest + " skip")})
+		}
 		for _, r := range rules {
 			c.AddRule(&nftables.Rule{Table: t, Chain: ch, Exprs: r.exprs(), UserData: []byte(digest + " " + r.Name)})
 		}
@@ -155,18 +188,26 @@ func counters(rules []*nftables.Rule) []FilterCounter {
 		if _, name, ok := strings.Cut(fc.Name, " "); ok {
 			fc.Name = name
 		}
+		drops := false // a skip rule has no counter
 		for _, e := range r.Exprs {
 			if cnt, ok := e.(*expr.Counter); ok {
-				fc.Packets = cnt.Packets
+				fc.Packets, drops = cnt.Packets, true
 			}
 		}
-		out = append(out, fc)
+		if drops {
+			out = append(out, fc)
+		}
 	}
 	return out
 }
 
-func filterDigest(rules []DropRule) string {
+// filterFormat is part of the digest. Increase it when the same rules are
+// translated differently (exprs), so that running gateways get them.
+const filterFormat = 2
+
+func filterDigest(rules []DropRule, skip []uint32) string {
 	h := sha256.New()
+	fmt.Fprintf(h, "%d|%v\n", filterFormat, skip)
 	for _, r := range rules {
 		fmt.Fprintf(h, "%s|%s\n", r.Name, r)
 	}
@@ -182,9 +223,45 @@ func currentDigest(c *nftables.Conn, t *nftables.Table) (string, error) {
 	return d, nil
 }
 
-// exprs builds: [meta iifname prefix] [saddr/daddr prefix matches] [udp dport] counter drop
+// exprs builds: [saddr/daddr prefix matches] [udp dport] [iifname] counter drop.
+// Every packet passes the rules, several times in DCI network mode, and a rule
+// ends at its first condition that doesn't match. So the order matters for the
+// throughput: first the address the rule is about, which rules out most
+// packets, last the interface names, which are the most expensive to compare
+// and (being mostly exceptions) match almost always.
 func (r DropRule) exprs() []expr.Any {
 	var e []expr.Any
+	match := func(offset uint32, p netip.Prefix, op expr.CmpOp) []expr.Any {
+		// only the bytes the prefix covers, masked only if it ends within one
+		n := max(1, (p.Bits()+7)/8)
+		mask := maskBytes(p.Bits())[:n]
+		m := []expr.Any{&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: offset, Len: uint32(n)}}
+		if p.Bits() != 8*n {
+			m = append(m, &expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: uint32(n), Mask: mask, Xor: make([]byte, n)})
+		}
+		return append(m, &expr.Cmp{Op: op, Register: 1, Data: and(p.Addr().AsSlice()[:n], mask)})
+	}
+	var saddr, daddr uint32 = 8, 24 // offsets in the IPv6 header
+	if r.IPv4() {
+		saddr, daddr = 12, 16
+	}
+	if r.Saddr.IsValid() {
+		e = append(e, match(saddr, r.Saddr, expr.CmpOpEq)...)
+	}
+	if r.Daddr.IsValid() {
+		e = append(e, match(daddr, r.Daddr, expr.CmpOpEq)...)
+	}
+	for _, p := range r.SaddrNot {
+		e = append(e, match(saddr, p, expr.CmpOpNeq)...)
+	}
+	if r.UDPDport != 0 {
+		e = append(e,
+			&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.IPPROTO_UDP}},
+			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 2, Len: 2},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binary.BigEndian.AppendUint16(nil, r.UDPDport)},
+		)
+	}
 	if r.IifPrefix != "" {
 		e = append(e,
 			&expr.Meta{Key: expr.MetaKeyIIFNAME, Register: 1},
@@ -198,37 +275,6 @@ func (r DropRule) exprs() []expr.Any {
 		e = append(e,
 			&expr.Meta{Key: expr.MetaKeyIIFNAME, Register: 1},
 			&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: name},
-		)
-	}
-	match := func(offset uint32, p netip.Prefix, op expr.CmpOp) []expr.Any {
-		addr := p.Addr().AsSlice()
-		n := uint32(len(addr))
-		mask := maskBytes(p.Bits())[:n]
-		return []expr.Any{
-			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: offset, Len: n},
-			&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: n, Mask: mask, Xor: make([]byte, n)},
-			&expr.Cmp{Op: op, Register: 1, Data: and(addr, mask)},
-		}
-	}
-	var saddr, daddr uint32 = 8, 24 // offsets in the IPv6 header
-	if r.IPv4() {
-		saddr, daddr = 12, 16
-	}
-	if r.Saddr.IsValid() {
-		e = append(e, match(saddr, r.Saddr, expr.CmpOpEq)...)
-	}
-	for _, p := range r.SaddrNot {
-		e = append(e, match(saddr, p, expr.CmpOpNeq)...)
-	}
-	if r.Daddr.IsValid() {
-		e = append(e, match(daddr, r.Daddr, expr.CmpOpEq)...)
-	}
-	if r.UDPDport != 0 {
-		e = append(e,
-			&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
-			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.IPPROTO_UDP}},
-			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 2, Len: 2},
-			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binary.BigEndian.AppendUint16(nil, r.UDPDport)},
 		)
 	}
 	return append(e, &expr.Counter{}, &expr.Verdict{Kind: expr.VerdictDrop})

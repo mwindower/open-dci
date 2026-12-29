@@ -125,7 +125,7 @@ func captureICMP(t *testing.T, node, from string) func() string {
 // drops it at the edge.
 func TestEdgeDropsForgedSRv6FromFabric(t *testing.T) {
 	ensureTool(t, "exit-b1", "nft", "nftables")
-	before := exitDrops(t, "exit-b1", `iifname "swp1*" ip6 daddr `+block)
+	before := exitDrops(t, "exit-b1", `ip6 daddr `+block+` iifname "swp1*"`)
 	via := linkLocal(t, "exit-b1", "swp1")
 	// the outer packet is routed by its destination (the SID): spine-b needs
 	// a route towards it, like any device that can reach the locators
@@ -141,7 +141,7 @@ func TestEdgeDropsForgedSRv6FromFabric(t *testing.T) {
 	if s := seen(); strings.Contains(s, "ICMP") {
 		t.Fatalf("forged packet reached m-b:\n%s", s)
 	}
-	if after := exitDrops(t, "exit-b1", `iifname "swp1*" ip6 daddr `+block); after < before+3 {
+	if after := exitDrops(t, "exit-b1", `ip6 daddr `+block+` iifname "swp1*"`); after < before+3 {
 		t.Fatalf("exit-b1 edge filter counted %d, want +3", after-before)
 	}
 }

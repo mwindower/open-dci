@@ -17,12 +17,12 @@ func TestFilterRules(t *testing.T) {
 		got = append(got, r.Name+": "+r.String())
 	}
 	want := []string{
-		`tenant-to-transport: iifname "dcibr*" ip6 daddr fd00:dc1::/32 drop`,
-		`locator-from-outside: iifname != "lo" ip6 saddr != fd00:dc1::/32 ip6 saddr != fe80::/10 ip6 daddr fd00:dc1:a::/48 drop`,
-		`own-locator-spoofed: iifname != "lo" iifname != "dci1" iifname != "vrf104100" ip6 saddr fd00:dc1:a::/48 drop`,
-		`loopback-from-outside: iifname != "lo" ip6 saddr != fd00:dc1::/32 ip6 saddr != fe80::/10 ip6 daddr fd00:dc1:ff::a1/128 drop`,
-		`own-loopback-spoofed: iifname != "lo" iifname != "dci1" iifname != "vrf104100" ip6 saddr fd00:dc1:ff::a1/128 drop`,
-		`vxlan-from-outside: iifname != "lo" ip saddr != 10.0.0.0/24 udp dport 4789 drop`,
+		`tenant-to-transport: ip6 daddr fd00:dc1::/32 iifname "dcibr*" drop`,
+		`locator-from-outside: ip6 daddr fd00:dc1:a::/48 ip6 saddr != fd00:dc1::/32 ip6 saddr != fe80::/10 iifname != "lo" drop`,
+		`own-locator-spoofed: ip6 saddr fd00:dc1:a::/48 iifname != "lo" iifname != "dci1" iifname != "vrf104100" drop`,
+		`loopback-from-outside: ip6 daddr fd00:dc1:ff::a1/128 ip6 saddr != fd00:dc1::/32 ip6 saddr != fe80::/10 iifname != "lo" drop`,
+		`own-loopback-spoofed: ip6 saddr fd00:dc1:ff::a1/128 iifname != "lo" iifname != "dci1" iifname != "vrf104100" drop`,
+		`vxlan-from-outside: ip saddr != 10.0.0.0/24 udp dport 4789 iifname != "lo" drop`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("got\n%s", strings.Join(got, "\n"))
@@ -38,7 +38,7 @@ func TestFilterRulesDefaultVRF(t *testing.T) {
 	}
 	for _, r := range FilterRules(cfg) {
 		if r.Name == "own-loopback-spoofed" {
-			if got, want := r.String(), `iifname != "lo" ip6 saddr fd00:dc1:ff::b1/128 drop`; got != want {
+			if got, want := r.String(), `ip6 saddr fd00:dc1:ff::b1/128 iifname != "lo" drop`; got != want {
 				t.Fatalf("got %s", got)
 			}
 			return
