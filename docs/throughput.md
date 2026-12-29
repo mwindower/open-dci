@@ -142,23 +142,40 @@ difference between the columns can't be attributed to one of them.
 
 ## Results: RPS on a laptop
 
-Default VRF mode, 64 B, one tenant, 1024 flows, kernel 7.3.9. One slow core (3.3 GHz)
-receives everything (`-dut-cpu 23`) and RPS spreads the packets over 2, 4 or 8 slow
-cores (`-rps-cpus 4-5`, `4-7`, `4-11`); the fast cores send (`-cpus 1-3,13-15`). Forwarded while the
-generator offers as much as it can (rate `max`), lowest and highest run, with the same
-ingress filter:
+Newer and faster cores than the servers', and enough of them for 8 to forward. December 2026,
+kernel 7.3.9, on mains power in performance mode, otherwise idle; 64 B, one tenant of 16,
+1024 flows. One slow core (3.3 GHz) receives everything (`-dut-cpu 23`), RPS spreads the packets
+over 2, 4 or 8 slow cores (`-rps-cpus 4-5`, `4-7`, `4-11`), and the fast cores send
+(`-cpus 1-3,13-15`).
 
-| Forwarding cores | encap | decap | Runs |
+Forwarded while the generator offers as much as it can (rate `max`), in Mpps, lowest and
+highest of three rounds:
+
+| Mode | Forwarding cores | encap | decap |
 |---|---|---|---|
-| 1, no RPS | 0.38–0.42 Mpps | 0.41–0.44 Mpps | 6 |
-| 2, and one receiving | 0.90–0.91 Mpps | 0.89–0.94 Mpps | 2 |
-| 4, and one receiving | 1.63–2.01 Mpps | 1.45–1.76 Mpps, one outlier of 0.50 | 6 |
-| 8, and one receiving | 1.81–1.99 Mpps | 1.75–1.94 Mpps | 6 |
+| default VRF | 1, no RPS | 0.44–0.46 | 0.44–0.45 |
+| | 2, and one receiving | 1.02–1.04 | 0.94–1.03 |
+| | 4, and one receiving | 2.19–2.32 | 1.88–2.01 |
+| | 8, and one receiving | 2.01–2.19 | 2.09–2.14 |
+| DCI network | 1, no RPS | 0.29–0.31 | 0.29–0.30 |
+| | 2, and one receiving | 0.33–0.35 | 0.35 |
+| | 4, and one receiving | 0.92–0.95 | 0.93–0.99 |
+| | 8, and one receiving | 1.86–2.00 | 1.87–1.96 |
 
-More than 4 cores hardly help: the receiving core is probably the limit then (at about 2 Mpps
-here), as most of the lost packets never got past its receive ring.
+These are peaks under overload (45 to 96 % of the offered packets were lost), **not rates to
+plan with**.
 
-These are peaks under overload, **not rates to plan with**. A loss-free rate could not be
-determined on the laptop: two rounds of the same search differed by up to a factor of four.
+- **In the default VRF, more than 4 cores hardly help**: the receiving core is probably the
+  limit then, at about 2 Mpps.
+- **In a DCI network, 8 cores forward twice as much as 4** under overload, because overload
+  costs it so much with fewer cores (see the servers above).
+
+The loss-free search (`-loss 0.1`, one per line) is less reliable here than on the servers.
 A veth's receive ring only holds 256 packets, so any short pause of the receiving thread
-loses some. On the idle servers above the search was stable.
+loses some and sends the search too low. A rate it reports did pass for two seconds, so
+read these as lower bounds, in Mpps, encap / decap:
+
+| Forwarding cores | default VRF | DCI network |
+|---|---|---|
+| 1, no RPS | 0.49 / 0.46 | 0.33 / 0.24 |
+| 4, and one receiving | 1.94 / 0.28 (too low, see above) | 0.99 / 0.95 |

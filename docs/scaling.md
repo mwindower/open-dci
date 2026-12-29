@@ -93,7 +93,8 @@ Recommendation:
    It doesn't survive a reboot; make it part of the base system's configuration.
 3. Measure before planning with a number. On a server's CPU, without a NIC, RPS scaled
    about linearly up to 4 cores ([results](throughput.md#results-one-server-without-its-nic));
-   on a laptop, 8 hardly forwarded more than 4.
+   on a [laptop](throughput.md#results-rps-on-a-laptop) in the default VRF, 8 hardly forwarded
+   more than 4.
 4. In a DCI network, leave headroom: with RPS, overload makes the throughput drop well below
    the loss-free rate.
 
