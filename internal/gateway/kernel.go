@@ -72,7 +72,7 @@ func EnsureKernel(cfg *config.Config, id frr.Identity) error {
 			return fmt.Errorf("vrf %s: %w", v.VRF, err)
 		}
 	}
-	if err := kernel.EnsureFilter(FilterTable, FilterRules(cfg)); err != nil {
+	if err := ensureFilter(cfg); err != nil {
 		return err
 	}
 	for _, s := range sysctls {
@@ -108,7 +108,27 @@ func EnsureKernel(cfg *config.Config, id frr.Identity) error {
 	}); err != nil {
 		return err
 	}
+	// again: a veth created just now has an index to skip
+	if err := ensureFilter(cfg); err != nil {
+		return err
+	}
 	return kernel.MoveLocalRule()
+}
+
+// ensureFilter installs the ingress filter. In DCI network mode every packet
+// passes prerouting several times, and two of these passes can't find anything:
+//
+//   - on the transport VRF's device: the same packet was checked right before on
+//     the interface it arrived on (a packet entering a VRF passes twice)
+//   - on the veth's DCI-VRF end: it only carries what the default VRF sends. The
+//     own-source rules exempt it anyway, and a packet to the own locator or
+//     loopback has to come back through the veth's other end, which is checked.
+func ensureFilter(cfg *config.Config) error {
+	var skip []string
+	if cfg.Transport.InVRF() {
+		skip = []string{cfg.Transport.VethPeer, cfg.Transport.VRF}
+	}
+	return kernel.EnsureFilter(FilterTable, FilterRules(cfg), skip...)
 }
 
 // FilterTable is the nftables table (ip6, and ip for VXLAN) of the gateway's

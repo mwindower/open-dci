@@ -50,7 +50,7 @@ topologies and more detail per transport mode:
   exit loopbacks, and nothing of the tenants.
 
 **Every link on the transport path**
-- MTU ≥ tenant MTU + 48 B (SRv6), plus 50 B where the transport runs in VXLAN (DCI
+- MTU ≥ tenant MTU + 64 B (SRv6), plus 50 B where the transport runs in VXLAN (DCI
   network).
 
 **FRR on the transport path** (gateways; exits, spines and core if they run FRR)

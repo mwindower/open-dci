@@ -84,8 +84,8 @@ uplinks are 9216. Packet sizes on the DCI path:
 | Hop | Size |
 |---|---|
 | machine | 9000 |
-| after SRv6 encap on the firewall | 9048 |
-| in the DCI VNI on the fabric | 9098 |
+| after SRv6 encap on the firewall | 9064 |
+| in the DCI VNI on the fabric | 9114 |
 
 Tested in the lab with the firewall's DCI devices (bridge, vni, vlan, veth) at 9000:
 - A full-size IPv6 ping fails (100 % loss).
@@ -94,10 +94,10 @@ Tested in the lab with the firewall's DCI devices (bridge, vni, vlan, veth) at 9
 
 Requirements for the tool / metal-stack:
 - On the firewall, the DCI network's `vni`/`vlan` devices, the veth pair, and the shared
-  `bridge` must be ≥ 9048. The lab uses 9166. The tenant VNIs can stay at 9000.
-- The exit's DCI devices must be ≥ 9048. SONiC's VLAN interface default of 9100 fits.
-- Every fabric link on the firewall → exit path must be ≥ 9098.
-- The core links between partitions must be ≥ 9048.
+  `bridge` must be ≥ 9064. The lab uses 9166. The tenant VNIs can stay at 9000.
+- The exit's DCI devices must be ≥ 9064. SONiC's VLAN interface default of 9100 fits.
+- Every fabric link on the firewall → exit path must be ≥ 9114.
+- The core links between partitions must be ≥ 9064.
 - The tool should check this, because a misconfiguration is a black hole with no error.
 
 ## metal-stack integration points found
@@ -116,7 +116,7 @@ Requirements for the tool / metal-stack:
 3. **Firewall kernel setup** (metal-networker / systemd-networkd):
    - the veth pair
    - the local-rule reordering
-   - MTU ≥ 9048 on the DCI devices and the bridge
+   - MTU ≥ 9064 on the DCI devices and the bridge
 4. **Auto RTs work unchanged.** Neither leaf, firewall nor exit configures a single RT on
    the EVPN side.
 
