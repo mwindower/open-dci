@@ -99,11 +99,11 @@ type Transport struct {
 	// (the locator is announced to the default BGP instance's IPv6 peers).
 	VRF string `json:"vrf,omitempty"`
 	// MTU for the transport VRF's devices (bridge, vxlan, SVI, veth). SRv6
-	// adds 48 B (IPv6 + SRH) to tenant packets. Default 9166 (9216 - VXLAN).
+	// adds 64 B (IPv6 + SRH) to tenant packets. Default 9166 (9216 - VXLAN).
 	// Only used with VRF; in the default VRF the uplinks' MTU is not managed.
 	MTU int `json:"mtu,omitempty"`
 	// TenantMTU is the largest tenant packet (default 9000). MTU must be at
-	// least TenantMTU + 48, otherwise full-size packets are black-holed.
+	// least TenantMTU + 64, otherwise full-size packets are black-holed.
 	TenantMTU int `json:"tenantMTU,omitempty"`
 	// Veth names the veth pair between the default VRF and the transport VRF
 	// (default dci0 / dci1).
@@ -182,7 +182,7 @@ func (n Network) BridgeName() string { return fmt.Sprintf("dcibr%d", n.VNI) } //
 func (n Network) VxlanName() string  { return fmt.Sprintf("dcivx%d", n.VNI) }
 
 const (
-	SRv6Overhead     = 48 // IPv6 header + SRH with one segment
+	SRv6Overhead     = 64 // IPv6 header (40) + SRH with one segment (8 + 16)
 	DefaultMTU       = 9166
 	DefaultTenantMTU = 9000
 	LocatorName      = "DCI"

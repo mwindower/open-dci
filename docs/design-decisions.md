@@ -18,7 +18,7 @@ The long form of [Design decisions](https://mwindower.github.io/open-dci/docs/in
   - The kernel's End.DT46 serves IPv4 and IPv6 with one SID per VRF.
   - Securing the domain means ACLs on one prefix block.
 
-  The costs: 48 B per packet (VXLAN: 50 B), SIDs that decapsulate anything that reaches
+  The costs: 64 B per packet (VXLAN: 50 B), SIDs that decapsulate anything that reaches
   them (hence the [edge filtering](https://mwindower.github.io/open-dci/docs/operation/srv6-domain-edge)), and few
   switch chips that terminate SRv6. Only the Linux gateways terminate it; the core just
   forwards IPv6.

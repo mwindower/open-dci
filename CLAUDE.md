@@ -153,7 +153,7 @@ old binary until it is redeployed (or you `docker cp` for a quick look).
 - The local `ip rule` at priority 0 makes default-VRF addresses "local" inside VRFs; it
   must go behind l3mdev.
 - 9000 B on the DCI network's bridge/vni/vlan black-holes full-size SRv6 packets without an
-  ICMP error; the DCI chain needs ≥ tenant MTU + 48.
+  ICMP error; the DCI chain needs ≥ tenant MTU + 64.
 - The veth uses link-local next hops (`fe80::1`/`fe80::2`), so a `redistribute connected`
   in the base config's DCI VRF doesn't announce a transfer net.
 - FRR prints some lines differently from how they are typed (e.g. `func-bits 16` is dropped

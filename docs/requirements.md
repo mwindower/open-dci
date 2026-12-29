@@ -26,8 +26,8 @@ differs per transport mode.
   VXLAN port) with a BGP instance.
 - The fabric passes the DCI VNI's routes between gateway and exit.
 - The exits route the DCI VRF to the other partitions.
-- Every fabric link on the DCI path must carry ≥ tenant MTU + 98 B (SRv6 + VXLAN), e.g.
-  9098 for 9000 B tenants.
+- Every fabric link on the DCI path must carry ≥ tenant MTU + 114 B (SRv6 + VXLAN), e.g.
+  9114 for 9000 B tenants.
 
 ## Redundant gateways (a pair per partition)
 
@@ -125,4 +125,4 @@ transport by construction.
 - The exits' edge filter drops anything from the fabric side addressed into the block.
 - Outbound filters on the gateway must let the locator and loopback pass (they are
   originated locally).
-- Every link on the path must carry ≥ tenant MTU + 48 B.
+- Every link on the path must carry ≥ tenant MTU + 64 B.

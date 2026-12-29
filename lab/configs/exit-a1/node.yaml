@@ -1,6 +1,6 @@
 # exit exit-a1 of partition A (one of two): terminates the DCI network (vrf104100)
 # and routes it into the inter-partition core on swp2. DCI devices sized for
-# SRv6 (9000 + 48 B). Both gateways hang off swp3/swp4 (their uplink0), like any
+# SRv6 (9000 + 64 B). Both gateways hang off swp3/swp4 (their uplink0), like any
 # fabric peer, and reach the DCI network via EVPN; the shared locator arrives
 # from both (ECMP). The gateways' other uplink goes to exit-a2.
 # swp5: a default-VRF link to the core for the VPN sessions to the other exits
