@@ -1,11 +1,12 @@
 # Alternatives
 
 Which other products and projects can stitch tenant VRFs across EVPN/VXLAN fabrics with
-SRv6 L3VPN (EVPN type-5 ↔ VPNv4/v6 with an SRv6 SID), and whether Cilium, OpenPERouter or
-Telekom's network-operator can. Why open-dci looks the way it does: [Design decisions](https://mwindower.github.io/open-dci/docs/introduction/design-decisions).
+SRv6 L3VPN (EVPN type-5 ↔ VPNv4/v6 with an SRv6 SID), and whether Cilium, OpenPERouter,
+Telekom's network-operator or zebra-rs can. Why open-dci looks the way it does: [Design decisions](https://mwindower.github.io/open-dci/docs/introduction/design-decisions).
 
-State as of October 2026 (OpenPERouter, network-operator and grout: December 2026), taken
-from vendor documentation and, for OpenPERouter and network-operator, their source. None of it has been tested in the lab.
+State as of October 2026 (OpenPERouter, network-operator, zebra-rs and grout: December
+2026), taken from vendor documentation and, for OpenPERouter, network-operator and zebra-rs,
+their source. None of it has been tested in the lab.
 
 ## Vendor gateways
 
@@ -122,6 +123,32 @@ The two can be complementary: network-operator brings a cluster's nodes into a t
 their partition, and open-dci connects that VRF to the other partitions. The gateways would
 see the nodes' type-5 routes like those of any other VTEP (untested).
 
+## zebra-rs
+
+[zebra-rs](https://github.com/zebra-rs/zebra-rs) is a routing stack written in Rust (BGP, OSPF,
+IS-IS, BFD), so it would replace FRR, not open-dci. As of v26.12.4 it has all the parts, EVPN
+type-5 over VXLAN with an L3VNI and SRv6 L3VPN with End.DT46, but can't combine them in one VRF:
+
+- A VRF has a single `encapsulation`: `mpls`, `srv6` or `vxlan`. With `srv6` its type-5 routes
+  carry an SRv6 SID instead of the L3VNI, which a VXLAN fabric can't use; with `vxlan` it gets
+  no End.DT46 SID.
+- A VRF doesn't re-export imported routes unless `inter-as-hybrid` is set (Inter-AS Option AB).
+  The tests found for that use MPLS.
+
+Two linked VRFs per tenant might work around this; neither documentation nor tests for it were
+found. There is also no setting to pin a VRF's SID, which the anycast gateway pairs need.
+
+- **SRv6 L3VPN with FRR:** since v26.12.4 the SID is transposed as FRR does it, according to the
+  release notes checked in both directions against FRR 10.3.1.
+- **VPP as data plane:** End.DT46 L3VPN and EVPN with an L3VNI are each tested, not together in
+  one VRF. It needs a VPP built with zebra-rs's plugin; according to its documentation it hasn't
+  run on hardware NICs, and forwarding rates haven't been measured.
+- **Licence:** AGPL-3.0 (open-dci: MIT).
+
+It becomes interesting once one VRF can do VXLAN and SRv6 at the same time. What open-dci adds
+around the routing stack (gateway API, ingress filter, aggregates, locator gate, health checks)
+would still be needed.
+
 ## How open-dci differs
 
 - Stock FRR and the Linux kernel on a server, no licence and no ASIC dependency.
@@ -149,5 +176,8 @@ see the nodes' type-5 routes like those of any other VTEP (untested).
 - network-operator: [source](https://github.com/telekom/das-schiff-network-operator) (commit
   `53886b9`, 28 December 2026; `docs/getting-started/concepts.md`,
   `config/agent-cra-frr/frr.conf.tpl`)
+- zebra-rs: [release v26.12.4](https://github.com/zebra-rs/zebra-rs/releases/tag/v26.12.4),
+  [zebra-rs on FD.io VPP](https://zebra.rs/vpp.html), source at that tag
+  (`zebra-rs/yang/zebra-bgp-vrf.yang`, `vrf_export_attr` in `zebra-rs/src/bgp/vrf/inst.rs`)
 - grout: [DPDK/grout](https://github.com/DPDK/grout)
 - OVN-Kubernetes: [OKEP-5088 EVPN](https://ovn-kubernetes.io/okeps/okep-5088-evpn/)
