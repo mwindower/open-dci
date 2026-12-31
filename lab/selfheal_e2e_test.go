@@ -94,18 +94,6 @@ func TestReloadDuringApply(t *testing.T) {
 	waitFor(t, heal, func() error { return lab.Ping("m-b2", mA2.v4, 0) })
 }
 
-// Something (e.g. a networkd restart) resets the DCI devices to the base config's
-// 9000; open-dci must raise them again, or full-size packets are black-holed.
-func TestSelfHealMTU(t *testing.T) {
-	for _, dev := range []string{"br104100", "vni104100"} {
-		if _, err := lab.Exec("gw-a1", "ip", "link", "set", dev, "mtu", "9000"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	waitFor(t, heal, func() error { return opendci("gw-a1", "status") })
-	waitFor(t, heal, func() error { return lab.Ping("m-a", mB.v6, 9000-48) })
-}
-
 // Lines open-dci applied earlier but no longer wants (here: a peer dropped
 // from the config) must be removed, without touching the base config. The
 // extra peer is applied once by hand; the sidecar, running with the real

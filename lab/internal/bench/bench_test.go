@@ -221,3 +221,31 @@ func TestReport(t *testing.T) {
 		t.Errorf("csv (%v):\n%s", err, csv.String())
 	}
 }
+
+func TestNextHops(t *testing.T) {
+	const seg = "fd00:dc1:b:7d1::"
+	n := &nextHops{style: RoutesZebra, dev: "eth1", index: 5, paths: 2}
+	id, cmds := n.objects(seg)
+	want := "nexthop add id 1 encap seg6 mode encap segs " + seg + " via fe80::99 dev eth1 onlink\n" +
+		"nexthop add id 2 encap seg6 mode encap segs " + seg + " via fe80::9a dev eth1 onlink\n" +
+		"nexthop add id 3 group 1/2\n"
+	if id != "3" || cmds != want {
+		t.Errorf("group %s:\n%s", id, cmds)
+	}
+	n.paths = 1
+	if id, cmds := n.objects(""); id != "4" || cmds != "nexthop add id 4 via fe80::99 dev eth1 onlink\n" {
+		t.Errorf("single %s:\n%s", id, cmds)
+	}
+
+	n.style = RoutesFRR
+	if r := n.legacy(7, remoteNet, seg); r.Table != 7 || r.Encap == nil || r.Via == nil || r.LinkIndex != 5 || len(r.MultiPath) != 0 {
+		t.Errorf("one path: %+v", r)
+	}
+	n.paths = 2
+	if r := n.legacy(0, remoteLocator, ""); len(r.MultiPath) != 2 || r.MultiPath[1].Gw.String() != "fe80::9a" || r.LinkIndex != 0 {
+		t.Errorf("two paths: %+v", r)
+	}
+	if _, err := ParseRouteStyle("bird"); err == nil {
+		t.Error("unknown route style accepted")
+	}
+}

@@ -8,7 +8,7 @@ import (
 )
 
 func TestFilterRules(t *testing.T) {
-	cfg, err := config.Load("../../lab/configs/gw-a1/open-dci.yaml")
+	cfg, err := config.Load("../zebra/testdata/dci-network.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

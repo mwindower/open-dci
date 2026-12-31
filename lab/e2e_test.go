@@ -52,7 +52,7 @@ var (
 	pairC = []string{"gw-c1", "gw-c2"}
 
 	gateways = []gateway{
-		{"gw-a1", "vrf104100", "fd00:dc1:b::/48"}, {"gw-a2", "vrf104100", "fd00:dc1:b::/48"},
+		{"gw-a1", "", "fd00:dc1:b::/48"}, {"gw-a2", "", "fd00:dc1:b::/48"},
 		{"gw-b1", "", "fd00:dc1:a::/48"}, {"gw-b2", "", "fd00:dc1:a::/48"},
 		{"gw-c1", "", "fd00:dc1:a::/48"}, {"gw-c2", "", "fd00:dc1:b::/48"},
 	}
@@ -109,8 +109,7 @@ func TestControlPlane(t *testing.T) {
 		}
 	}
 
-	// the remote locator arrives in the transport VRF (pair A: via the DCI
-	// network) or in the default VRF (pair B: via the IPv6 underlay)
+	// the remote locator arrives via the IPv6 underlay
 	for _, g := range gateways {
 		t.Run("remote-locator-reachable/"+g.name, func(t *testing.T) {
 			t.Parallel()
@@ -190,9 +189,7 @@ func TestDataPlane(t *testing.T) {
 }
 
 // Machines use MTU 9000 as in metal-stack. On the way the packet grows to 9064
-// (SRv6 incl. SRH) and, in gw-a's DCI network, to 9114 (VXLAN; uplinks 9216).
-// With the base config's 9000 on the DCI devices these packets would be
-// silently dropped; open-dci raises them to 9166.
+// (SRv6 incl. SRH); the uplinks have 9216.
 func TestMTU(t *testing.T) {
 	const machineMTU = 9000
 	for _, c := range []struct {

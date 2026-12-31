@@ -1,5 +1,10 @@
 # Routing tables
 
+> **Branch `spike/zebra-rs`:** this page describes `main`. Here partition A has no DCI network:
+> gw-a1/a2 and exit-a1/a2 look like [partition B](#partition-b-transport-in-the-default-vrf),
+> the core has one link per exit (no `swp3`, `swp5`) and announces every exit the same
+> prefixes. The gateways' routes come from zebra-rs as nexthop objects and groups (`nhid`).
+
 What each node of `lab/` knows once the lab has converged. Taken from a clean deploy
 (`make lab-up`, all e2e tests passing); the gateways' tenant VRFs and DCI parts were added by
 open-dci.

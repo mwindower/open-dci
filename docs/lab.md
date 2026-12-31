@@ -6,7 +6,7 @@ partition whose gateways are attached to both exits. It is the integration test 
 open-dci and runs in CI.
 
 ```
-  partition A (DCI network)    partition B (underlay)     partition C (underlay)
+  partition A (underlay)       partition B (underlay)     partition C (underlay)
   m-a, m-a2 ── leaf-a          m-b, m-b2 ── leaf-b        m-c, m-c2 ── leaf-c
                 │                            │                          │
              spine-a                      spine-b                    spine-c
@@ -57,12 +57,10 @@ Requirements:
   in a ladder between their loopbacks (`2001:db8:e::a1` …): each exit peers with both exits
   of the neighbouring partitions, not with its own partner. With three partitions the
   closed ladder is the full partition mesh (four sessions per exit); a fourth partition
-  would be the first that isn't connected to every other one. exit-a1/a2 reach the
-  core in the default VRF via an extra link each (`swp5`).
-- **Both transport modes side by side:**
-  - Pair A's base config has the DCI network (`vrf104100`, at MTU 9000). SRv6 runs in VXLAN
-    to either exit, which routes the DCI VRF into the core; open-dci raises the MTU.
-  - Pairs B and C and their exits carry the transport in their partition's IPv6 underlay.
+  would be the first that isn't connected to every other one.
+- **Transport in the underlay:** all gateways and exits carry SRv6 in their partition's IPv6
+  underlay (the default VRF). The DCI-network mode has only unit tests on this branch; on
+  `main` partition A runs it.
 - **BFD** (`bfd profile dci`, 300 ms × 3) on every session of gateways and exits: gateway
   ↔ exit, exit ↔ spine, exit ↔ core. It lives in the base configs, not in open-dci.
 - **The edge of the SRv6 domain:** the exits filter the locator block (`edgeFilter` in
@@ -105,8 +103,7 @@ Routing tables of every node: [Routing tables](lab-routing.md).
 | `TestFailover` | one gateway per pair loses its uplink: all flows continue via the partner, then it rejoins |
 | `TestGatewaysPeerWithTheirExit` | each gateway's only VPN sessions are the ones to its two exits; the exits relay every gateway's routes |
 | `TestGatewaysAreNotTransit` | the exits never reach each other through a gateway (only-self-out in the gateways' base config) |
-| `TestFabricHasNoTransportRoutes` | no leaf or spine has a route into the locator block, in any table (both transport modes) |
-| `TestCoreAnnouncesPerVRF` | the core announces exit-a1/a2's default VRF only the exit loopbacks, their DCI VRF only the locator block |
+| `TestFabricHasNoTransportRoutes` | no leaf or spine has a route into the locator block, in any table |
 | `TestExitLadder` | each exit's VPN sessions: its two gateways and both exits of each other partition, not its partner |
 | `TestExitFailover` | a whole exit (exit-a1, exit-b2) goes down: all flows continue via the other exit, then it rejoins |
 | `TestBothPathsSameSID` | remote gateways get every prefix from both gateways of a pair, with the same anycast SID |
@@ -117,9 +114,9 @@ Routing tables of every node: [Routing tables](lab-routing.md).
 | `TestGatewayDropsVXLANFromOutside` | VXLAN with tenant 1's VNI to gw-b1's VTEP from outside partition B's VTEP range (`vxlanSources`): dropped by the gateway |
 | `TestRemovesProvisionedNetwork` | a network dropped from the config: FRR VRF, BGP instance and kernel devices removed |
 | `TestRefusesForeignVRF` | a network whose VRF exists without open-dci's tag is refused, the VRF left untouched |
-| `TestLocatorWithheldUntilReady` | a gateway's links come back: the exit only sends to it once its tenant VRF holds the fabric's routes (both transport modes) |
+| `TestLocatorWithheldUntilReady` | a gateway's links come back: the exit only sends to it once its tenant VRF holds the fabric's routes |
 | `TestDrain` | `open-dci drain`: exit and leaf stop using the gateway, all flows continue via the partner, the sidecar keeps it drained; `undrain` brings it back |
-| `TestWithdrawOnGrayFailure` | a gateway loses every remote locator (kernel `unreachable` routes) while BGP is fine: it withdraws, flows continue via the partner, and it returns once fixed (both transport modes) |
+| `TestWithdrawOnGrayFailure` | a gateway loses every remote locator (kernel `unreachable` routes) while BGP is fine: it withdraws, flows continue via the partner, and it returns once fixed |
 | `TestWithdrawal` | an aggregate whose last host route in partition A is gone disappears from all gateways' VPN tables, B's and C's fabrics and as blackhole from pair A, and comes back with the host |
 | `TestGatewaysHealthy` | `open-dci status` healthy on all six gateways |
 | `TestMetrics` | every gateway's `/healthz` answers 200 (locator announced), `/metrics` reports it healthy with its sessions, L3VNIs, SIDs and remote prefixes; `TestDrain` and `TestWithdrawOnGrayFailure` also check both endpoints (drained: 200; withdrawn: 503, counted) |
@@ -134,11 +131,10 @@ Routing tables of every node: [Routing tables](lab-routing.md).
 | `TestMetalAPIOutage` | metal-apiserver unreachable: the controller pushes nothing and turns unhealthy (`/healthz` 503, errors counted); the gateways keep their networks and stay healthy, tenant 2 keeps working |
 | `TestControllerOutage` | dci-controller stopped: a label change doesn't reach the gateways, nothing changes; once it runs again, the change arrives |
 | `TestAPI` | the gateway API, called from the core over the management network (Connect protocol): wrong token refused, networks listed with their origin (config, or API and owner), an operator's network (owner `e2e`) provisioned and kept while the controller runs, a conflicting `PutNetwork` refused, another owner's network not deletable, `SetNetworks` reports the conflicting entry and applies the rest |
-| `TestApplyKeepsSIDs` | an API network added to and removed from gw-a1 and gw-b1 (both transport modes) while `ip monitor route` records: no End.DT46 route of another VRF is deleted (re-entering the unchanged SRv6 locator makes FRR re-install all of them, which cost pings under load) |
-| `TestAPIConflictsSetAside` | API networks the system already uses for something else (a VRF named `uplink0`, the VNI of gw-a1's DCI network) are set aside and listed as skipped; a third network of the same write is provisioned, no reconcile fails, the base config is untouched |
+| `TestApplyKeepsSIDs` | an API network added to and removed from gw-a1 and gw-b1 while `ip monitor route` records: no End.DT46 route of another VRF is deleted (re-entering the unchanged SRv6 locator makes FRR re-install all of them, which cost pings under load) |
+| `TestAPIConflictsSetAside` | API networks the system already uses for something else (a VRF named `uplink0`, the VNI of a foreign VXLAN device) are set aside and listed as skipped; a third network of the same write is provisioned, no reconcile fails, the base config is untouched |
 | `TestSelfHealAfterFRRReload` | `frr-reload.py` of the base config wipes all open-dci lines → back within one interval |
 | `TestRecoversFromNoBestPath` | forces the race of a reconcile during `frr-reload.py` (which can leave tenant routes without a best path) three times: the gateway repairs it itself and is healthy again each time |
-| `TestSelfHealMTU` | DCI devices reset to 9000 → raised again, 9000 B packets pass |
 | `TestRemovesStaleConfig` | a peer dropped from the config is removed from FRR |
 | `TestAggregation` | each pair announces its partition's ranges instead of the host routes; the own fabric doesn't get them back as type-5; blackhole for unused addresses |
 | `TestDefaultRoute` | partition C (`defaultRoute: export`) shares m-c's default route: partition A (`import`) reaches an address behind it via SRv6, partition B doesn't get it; a default route from A's own fabric wins |

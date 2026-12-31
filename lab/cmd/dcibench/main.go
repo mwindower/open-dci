@@ -53,8 +53,8 @@ func usage() {
 }
 
 type dutFlags struct {
-	mode, rps    *string
-	tenants, mtu *int
+	mode, rps, routes   *string
+	tenants, mtu, paths *int
 }
 
 func addDUTFlags(fs *flag.FlagSet) dutFlags {
@@ -63,6 +63,8 @@ func addDUTFlags(fs *flag.FlagSet) dutFlags {
 		rps:     fs.String("rps-cpus", "", "spread received packets over these CPUs in software (RPS), e.g. 2-15"),
 		tenants: fs.Int("vrfs", 16, "tenant VRFs to provision"),
 		mtu:     fs.Int("mtu", 9216, "MTU of the port"),
+		routes:  fs.String("routes", "zebra-rs", "install routes like zebra-rs (nexthop objects) or frr (next hops in the routes)"),
+		paths:   fs.Int("paths", 2, "next hops towards the exits (ECMP), all on the one port"),
 	}
 }
 
@@ -90,7 +92,13 @@ func dut(args []string) error {
 }
 
 func (f dutFlags) options(dev, peer string) (o bench.DUTOptions, err error) {
-	o = bench.DUTOptions{Dev: dev, PeerMAC: peer, Tenants: *f.tenants, MTU: *f.mtu, PollCPU: -1}
+	o = bench.DUTOptions{Dev: dev, PeerMAC: peer, Tenants: *f.tenants, MTU: *f.mtu, Paths: *f.paths, PollCPU: -1}
+	if o.Paths < 1 || o.Paths > 64 {
+		return o, fmt.Errorf("paths: %d, want 1 to 64", o.Paths)
+	}
+	if o.Routes, err = bench.ParseRouteStyle(*f.routes); err != nil {
+		return o, err
+	}
 	if o.Mode, err = bench.ParseMode(*f.mode); err != nil {
 		return o, err
 	}
@@ -174,6 +182,10 @@ func local(args []string) error {
 	defer netlink.LinkDel(veth)
 	l, err := netlink.LinkByName(here)
 	if err != nil {
+		return err
+	}
+	// the DUT's nexthop objects need a carrier, so this end comes up first
+	if err := netlink.LinkSetUp(l); err != nil {
 		return err
 	}
 	o, err := d.options(there, l.Attrs().HardwareAddr.String())

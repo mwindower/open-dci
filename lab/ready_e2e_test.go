@@ -12,9 +12,7 @@ import (
 
 // A gateway announces its (anycast) locator only once its tenant VRFs hold the
 // fabric's routes: after its links come back, the exit must not send it
-// traffic it would decapsulate into an empty VRF. Both transport modes: gw-b2
-// announces in the default VRF (exit-b1 learns it via swp4), gw-a2 via the DCI
-// network (exit-a1 learns it as type-5 from VTEP 10.0.0.17).
+// traffic it would decapsulate into an empty VRF.
 func TestLocatorWithheldUntilReady(t *testing.T) {
 	for _, c := range []struct {
 		gw, exit   string
@@ -23,7 +21,7 @@ func TestLocatorWithheldUntilReady(t *testing.T) {
 		tenant     machine  // must be reachable in the gateway's tenant VRF before
 	}{
 		{"gw-b2", "exit-b1", []string{"ip", "-6", "route", "show", "fd00:dc1:b::/48"}, "dev swp4", mB},
-		{"gw-a2", "exit-a1", []string{"ip", "-6", "route", "show", "vrf", "vrf104100", "fd00:dc1:a::/48"}, "10.0.0.17", mA},
+		{"gw-a2", "exit-a1", []string{"ip", "-6", "route", "show", "fd00:dc1:a::/48"}, "dev swp4", mA},
 	} {
 		t.Run(c.gw, func(t *testing.T) {
 			links := func(state string) {
@@ -152,7 +150,7 @@ func TestDrain(t *testing.T) {
 // A gray failure: BGP is fine, but the gateway can't forward (here: kernel
 // routes make every remote locator unreachable, so it can't encapsulate).
 // open-dci notices it, withdraws the gateway like a drain, and announces it
-// again once it has recovered. Both transport modes.
+// again once it has recovered.
 func TestWithdrawOnGrayFailure(t *testing.T) {
 	for _, c := range []struct {
 		gw, exit, leaf, vrf string
@@ -163,7 +161,7 @@ func TestWithdrawOnGrayFailure(t *testing.T) {
 		local               machine
 	}{
 		{"gw-b2", "exit-b1", "leaf-b", "", "", []string{"ip", "-6", "route", "show", "fd00:dc1:b::/48"}, "dev swp4", "10.0.1.17", mA, mB},
-		{"gw-a2", "exit-a1", "leaf-a", "vrf104100", "vrf vrf104100", []string{"ip", "-6", "route", "show", "vrf", "vrf104100", "fd00:dc1:a::/48"}, "10.0.0.17", "10.0.0.17", mB, mA},
+		{"gw-a2", "exit-a1", "leaf-a", "", "", []string{"ip", "-6", "route", "show", "fd00:dc1:a::/48"}, "dev swp4", "10.0.0.17", mB, mA},
 	} {
 		t.Run(c.gw, func(t *testing.T) {
 			routes := func(op string) string {

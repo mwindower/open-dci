@@ -1,5 +1,4 @@
-# dedicated gateway gw-a1: the operator's base config for zebra-rs, with the DCI network but no
-# tenant VRFs.
+# dedicated gateway gw-a1: the operator's base config for zebra-rs, without tenant VRFs.
 # open-dci adds the tenant VRFs with their L3VNIs and the SRv6 L3VPN at runtime
 # ("open-dci render" shows the exact lines).
 # Both gateways of the pair share the ASN: each drops routes the other one
@@ -9,13 +8,6 @@ interface:                           # unnumbered sessions need router advertise
   ipv6: {router-advertisements: {send-advertisements: true}}
 - if-name: uplink1
   ipv6: {router-advertisements: {send-advertisements: true}}
-
-vrf:                                 # the DCI network, an EVPN L3VNI like any tenant's
-- name: vrf104100
-  evpn:
-    route-target:                    # auto-derived ones carry the announcing node's AS (its low
-      export: ["59920:104100"]       # 16 bits); zebra-rs imports by the exact value, so the
-      import: ["59918:104100", "59920:104100", "59922:104100"]   # exits and the partner are listed
 
 # dual-attached: announce only the own prefixes, never transit between the two
 # exits. open-dci replaces the group's policies with its own (DCI-FABRIC-IN/OUT),
@@ -42,6 +34,7 @@ router:
       policy: {out: only-self-out}
       afi-safi:
       - {name: ipv4, enabled: true}
+      - {name: ipv6, enabled: true}   # the locators: SRv6 transport in the underlay
       - {name: evpn, enabled: true}
     interface-neighbor:
     - {interface: uplink0, neighbor-group: FABRIC, remote-as: external, timers: {hold-time: 9}}
@@ -51,16 +44,11 @@ router:
       maximum-paths: 8
       bestpath: {as-path: {multipath-relax: true}}
       network: [{prefix: 10.0.0.16/32}]   # the VTEP
+    - name: ipv6
+      maximum-paths: 8
+      bestpath: {as-path: {multipath-relax: true}}
     # required for the L3VNIs open-dci provisions
     - {name: evpn, advertise-all-vni: true, kernel-route-exchange: true, encapsulation: vxlan, vtep-source: 10.0.0.16}
-
-    vrf:                             # DCI network: carries the SRv6 transport through the fabric
-    - name: vrf104100                # to the exits; open-dci adds the locator and the loopback
-      rd: 10.0.0.16:1001
-      encapsulation: vxlan
-      afi-safi:
-        ipv6: {}
-        evpn: {l3vni: 104100, router-mac: "02:dc:01:00:00:10", advertise-ipv6: true}
 
     # BMP: report the VPN and EVPN routes to the monitoring station on the core
     # (its fixed address on the management network, see topology.clab.yml), as

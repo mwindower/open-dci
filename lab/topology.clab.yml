@@ -2,7 +2,7 @@
 # redundant pair of DCI gateways attached to both, stitching two tenants
 # across an IPv6-only core.
 #
-#   partition A (DCI network)    partition B (underlay)     partition C (underlay)
+#   partition A (underlay)       partition B (underlay)     partition C (underlay)
 #   m-a, m-a2 ── leaf-a          m-b, m-b2 ── leaf-b        m-c, m-c2 ── leaf-c
 #                 │                            │                          │
 #              spine-a                      spine-b                    spine-c
@@ -21,17 +21,14 @@
 # - Redundancy: the two gateways of a partition share locator and ASN
 #   (anycast, pinned SIDs); each has its own loopback as encap source. Every
 #   gateway reaches the fabric, the transport and the VPN routes via both exits.
-# - Transport modes: pair A carries SRv6 in its base config's DCI network
-#   (vrf104100, VXLAN to either exit, which routes it into the core); pairs B
-#   and C in the IPv6 underlay of their partition.
-# - MTU: machines 9000, uplinks 9216. The pair-A base config has its DCI
-#   devices at 9000; open-dci raises them to 9166 (SRv6 adds 64 B). The exits'
-#   DCI devices are configured with 9166.
-# - VPN routes: each gateway only peers with its exits (sessions of their own
-#   between the IPv6 loopbacks); the exits relay them in a closed ladder between their loopbacks:
-#   each exit peers with both exits of the neighbouring partitions (with three
-#   partitions: both other ones), not with its own partner. exit-a1/a2 reach
-#   the core in the default VRF via swp5.
+# - Transport: SRv6 runs in the IPv6 underlay of each partition (open-dci's default
+#   VRF mode). Its other mode, a DCI network (EVPN VRF), isn't used on this branch
+#   for now: zebra-rs has no multipath inside a VRF. main runs partition A that way.
+# - MTU: machines 9000, uplinks 9216.
+# - VPN routes: each gateway only peers with its exits; the exits relay them in a
+#   closed ladder between their loopbacks: each exit peers with both exits of the
+#   neighbouring partitions (with three partitions: both other ones), not with its
+#   own partner.
 name: open-dci
 
 topology:
@@ -102,12 +99,9 @@ topology:
     - endpoints: ["gw-c1:uplink1", "exit-c2:swp3"]
     - endpoints: ["gw-c2:uplink0", "exit-c1:swp4"]
     - endpoints: ["gw-c2:uplink1", "exit-c2:swp4"]
-    # core: exit-a* via their DCI VRF (swp2) and the default VRF (swp5, VPN
-    # sessions between the exits); exit-b* in the default VRF
+    # core
     - endpoints: ["exit-a1:swp2", "core:swp1"]
-    - endpoints: ["exit-a1:swp5", "core:swp3"]
     - endpoints: ["exit-a2:swp2", "core:swp4"]
-    - endpoints: ["exit-a2:swp5", "core:swp5"]
     - endpoints: ["exit-b1:swp2", "core:swp2"]
     - endpoints: ["exit-b2:swp2", "core:swp6"]
     - endpoints: ["exit-c1:swp2", "core:swp7"]

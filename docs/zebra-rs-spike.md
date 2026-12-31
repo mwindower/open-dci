@@ -4,10 +4,15 @@ Branch `spike/zebra-rs`, December 2026. The question: can open-dci's gateways ru
 [zebra-rs](https://github.com/zebra-rs/zebra-rs) instead of FRR, now that it has a
 `gateway-pe` mode (one VRF with an EVPN L3VNI *and* SRv6 L3VPN)?
 
-**Yes.** All six lab gateways run zebra-rs without FRR, in both transport modes, with tenant 1
+**Yes.** All six lab gateways run zebra-rs without FRR, in the default-VRF transport mode, with tenant 1
 from the config file and tenant 2 through the API. Leaves, spines, exits, core and machines
 stay on FRR 10.4.1, so the lab also tests the interoperation. It needs workarounds for several
-gaps in zebra-rs (below), one of which costs bandwidth in the recommended mode.
+gaps in zebra-rs (below).
+
+Partition A ran its transport in a DCI network until zebra-rs `4024719` (all tests passed), and
+was then moved to the default VRF like B and C: without ECMP inside a VRF the DCI network only
+uses one of the two exits. open-dci still supports the mode, but on this branch only unit tests
+cover it.
 
 Tested with zebra-rs commit `4024719` (31 December 2026), built from source
 (`make zebra-image`); the last nightly package checked was older than it. Upstream has no `Cargo.lock`, so a rebuild may pick up
@@ -15,7 +20,7 @@ other dependency versions.
 
 ## Results
 
-- **e2e tests:** 51 of 51 pass from a clean deploy. The tests that query a gateway's routing
+- **e2e tests:** 49 of 49 pass from a clean deploy (51 with the DCI network, two of them only about it). The tests that query a gateway's routing
   daemon were ported; what they no longer check is listed under [Tests](#tests).
 - **Failures under load** (`make lab-perf`, one run), against the FRR numbers in
   [Failure measurements](performance.md):
@@ -23,25 +28,27 @@ other dependency versions.
   | Failure | zebra-rs: loss on failure / return | FRR 10.4.1 |
   |---|---|---|
   | gateway, link | 0.22 s / 0 s | 0.26 s / 0 s |
-  | gateway, hung | 0.96 s / 0 s | 1.0 s / 0 s |
+  | gateway, hung | 1.0 s / 0 s | 1.0 s / 0 s |
   | gateway, drained | 0 s / 0 s | 0 s / 0 s |
-  | gateway, gray failure | 3.8 s / 0 s | 2.8 s / 0 s |
-  | exit, link (repeated) | 0.16 s / 0.02 s | 0.18 s / 0 s |
-  | exit, hung | 0.86 s / 0.02 s | 0.9 s / 0 s |
+  | gateway, gray failure | 3.9 s / 0 s | 2.8 s / 0 s |
+  | exit, link | 0.16 s / 0.02 s | 0.18 s / 0 s |
+  | exit, hung | 0.90 s / 0.02 s | 0.9 s / 0 s |
 
-  The longest TCP stall was 1.2 s (hung exit). In the gateway rows no TCP stream crossed the
-  failing gateway; ECMP decides that per run.
+  The longest TCP stall was 1.2 s (hung gateway, hung exit).
 
-  Twice in several runs, all flows of the lab stopped at the same moment (5.5 s and 9.8 s): BFD
+  Twice in several earlier runs, all flows of the lab stopped at the same moment (5.5 s and 9.8 s): BFD
   went down on every gateway in all partitions within milliseconds, in the second case also
   between the core and the exits, which run FRR. That points to a stall of the machine running
   the lab. The runs were repeated and not counted.
-- **Convergence** (measured with `e0f4d6c`): a tenant prefix that goes or comes in partition A is gone from or present
-  in partition B after about 2 s or 4 s.
+- **Convergence:** a tenant prefix that goes or comes in partition A is gone from or present in
+  partition B after 1.9–2.1 s or 1.7–3.3 s (two rounds).
+- **Resources:** zebra-rs takes about 105 MB of memory on a lab gateway, open-dci 35 MB; the
+  whole container uses 3–4 % of a core at rest.
 - **Restart:** after a crash (`SIGKILL`) or a stop (`SIGTERM`) of zebra-rs the gateway comes
   back by itself (`TestRoutingDaemonRestart`).
-- **Forwarding** is the same Linux kernel data path; `dcibench` doesn't involve the routing
-  daemon.
+- **Throughput:** the kernel forwards, and zebra-rs's routes (nexthop objects, two-way ECMP) are as
+  fast as FRR's within 4 %: about 0.4 Mpps on one core and 1.8–2.0 Mpps on four
+  ([comparison](throughput.md#results-frrs-and-zebra-rss-routes)).
 
 ## What gets better than with FRR
 

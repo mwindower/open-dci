@@ -601,7 +601,7 @@ func TestAPI(t *testing.T) {
 }
 
 // API networks that the kernel or zebra-rs already use for something else (here:
-// a VRF named after an uplink, and the VNI of gw-a1's DCI network) are set
+// a VRF named after an uplink, and the VNI of a foreign VXLAN device) are set
 // aside and reported; the gateway goes on reconciling everything else.
 // Before, one of them failed every reconcile.
 func TestAPIConflictsSetAside(t *testing.T) {
@@ -613,6 +613,10 @@ func TestAPIConflictsSetAside(t *testing.T) {
 	}
 	token := strings.TrimSpace(string(raw))
 	call := func(method string, req any) (int, map[string]any) { return apiCall(t, gw, method, token, req) }
+	if _, err := lab.Exec(gw, "ip", "link", "add", "foreign", "type", "vxlan", "id", "4060", "dstport", "4789"); err != nil {
+		t.Fatal(err)
+	}
+	defer lab.Exec(gw, "ip", "link", "del", "foreign")
 	defer func() {
 		call("SetNetworks", map[string]any{"owner": "e2e-screen"})
 		waitFor(t, converge, provisioned(gw, "vrf4062", false))
@@ -620,7 +624,7 @@ func TestAPIConflictsSetAside(t *testing.T) {
 	errorsBefore := counter(t, gw, "9469", "open_dci_reconcile_errors_total")
 	code, set := call("SetNetworks", map[string]any{"owner": "e2e-screen", "networks": []any{
 		map[string]any{"vrf": "uplink0", "vni": 4061, "routeTarget": "65535:4061", "aggregates": []string{"10.61.16.0/24"}},
-		map[string]any{"vrf": "vrf4060", "vni": 104100, "routeTarget": "65535:4060", "aggregates": []string{"10.60.16.0/24"}},
+		map[string]any{"vrf": "vrf4060", "vni": 4060, "routeTarget": "65535:4060", "aggregates": []string{"10.60.16.0/24"}},
 		map[string]any{"vrf": "vrf4062", "vni": 4062, "routeTarget": "65535:4062", "aggregates": []string{"10.62.16.0/24"}},
 	}})
 	if code != 200 {
@@ -635,7 +639,7 @@ func TestAPIConflictsSetAside(t *testing.T) {
 			reasons[s["vrf"].(string)], _ = s["reason"].(string)
 		}
 		if !strings.Contains(reasons["uplink0"], "uplink0 exists but was not created by open-dci") ||
-			!strings.Contains(reasons["vrf4060"], "VNI 104100 is used by") {
+			!strings.Contains(reasons["vrf4060"], "VNI 4060 is used by") {
 			return fmt.Errorf("skipped: %v", reasons)
 		}
 		for _, e := range list["networks"].([]any) {

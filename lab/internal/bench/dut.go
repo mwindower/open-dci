@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -29,6 +30,8 @@ type DUTOptions struct {
 	PeerMAC string // the generator's MAC
 	Tenants int
 	MTU     int
+	Routes  RouteStyle
+	Paths   int   // next hops towards the exits (ECMP), all on Dev
 	RPSCPUs []int // spread received packets over these CPUs in software
 	PollCPU int   // the uplink is a veth: poll it on this CPU (-1: it is a NIC)
 }
@@ -107,7 +110,7 @@ func startDUT(o DUTOptions) (*DUT, error) {
 	if err := gateway.EnsureKernel(cfg, id); err != nil {
 		return nil, fmt.Errorf("gateway: %w", err)
 	}
-	if err := frrRoutes(o); err != nil {
+	if err := staticRoutes(o); err != nil {
 		return nil, fmt.Errorf("routes: %w", err)
 	}
 	if o.PollCPU >= 0 {
@@ -169,11 +172,13 @@ func baseConfig(o DUTOptions) *node.Spec {
 	return s
 }
 
-const peerLL = "fe80::99" // the generator as underlay next hop
+// underlayNextHop is the generator as the i-th exit.
+func underlayNextHop(i int) string { return fmt.Sprintf("fe80::%x", 0x99+i) }
 
-// frrRoutes installs what FRR installs on a gateway once BGP has converged
-// (docs/lab-routing.md), with permanent neighbours.
-func frrRoutes(o DUTOptions) error {
+// staticRoutes installs what the routing daemon installs on a gateway once BGP
+// has converged (docs/lab-routing.md), with permanent neighbours: FRR in the
+// lab as routes with their next hops, zebra-rs as nexthop objects and groups.
+func staticRoutes(o DUTOptions) error {
 	index := func(name string) int {
 		l, err := netlink.LinkByName(name)
 		if err != nil {
@@ -189,22 +194,16 @@ func frrRoutes(o DUTOptions) error {
 	if err := setTunsrc(localLoopback); err != nil {
 		return err
 	}
-	if err := neigh(up, peerLL, peer); err != nil {
+	for i := range o.Paths {
+		if err := neigh(up, underlayNextHop(i), peer); err != nil {
+			return err
+		}
+	}
+	nh := &nextHops{style: o.Routes, dev: o.Dev, index: up, paths: o.Paths}
+	if err := nh.route(0, leafVTEP+"/32", ""); err != nil {
 		return err
 	}
-	viaPeer := func(dst string) *netlink.Route {
-		r := route(0, dst, up)
-		if r.Dst.IP.To4() != nil {
-			r.Via = &netlink.Via{AddrFamily: netlink.FAMILY_V6, Addr: net.ParseIP(peerLL)}
-		} else {
-			r.Gw = net.ParseIP(peerLL)
-		}
-		return r
-	}
-	routes := []*netlink.Route{
-		viaPeer(leafVTEP + "/32"),
-		{Dst: cidr(localLocator), Type: unix.RTN_BLACKHOLE},
-	}
+	routes := []*netlink.Route{{Dst: cidr(localLocator), Type: unix.RTN_BLACKHOLE}}
 	if o.Mode == ModeDCI {
 		svi, vx, br := index(fmt.Sprintf("vlan%d", dciVNI)), index(fmt.Sprintf("vni%d", dciVNI)), index("bridge")
 		// the exit's EVPN type-5 route to the remote locator
@@ -220,9 +219,12 @@ func frrRoutes(o DUTOptions) error {
 		own.Gw = net.ParseIP(zebra.VethLL)
 		block := route(0, locatorBlock, index("dci0"))
 		block.Gw = net.ParseIP(zebra.VethPeerLL)
-		routes = append(routes, viaPeer(exitVTEP+"/32"), remote, own, block)
-	} else {
-		routes = append(routes, viaPeer(remoteLocator))
+		routes = append(routes, remote, own, block)
+		if err := nh.route(0, exitVTEP+"/32", ""); err != nil {
+			return err
+		}
+	} else if err := nh.route(0, remoteLocator, ""); err != nil {
+		return err
 	}
 	for i := range o.Tenants {
 		br, table := index(bridgeName(i)), int(tenantVNI(i))
@@ -231,19 +233,114 @@ func frrRoutes(o DUTOptions) error {
 		}
 		local := route(table, localNet, br)
 		local.Gw, local.Flags = net.ParseIP(leafVTEP), int(netlink.FLAG_ONLINK)
-		remote := viaPeer(remoteNet)
-		remote.Table = table
-		remote.Encap = &netlink.SEG6Encap{Mode: nl.SEG6_IPTUN_MODE_ENCAP, Segments: []net.IP{sid(remoteLocator, i).AsSlice()}}
+		if err := nh.route(table, remoteNet, sid(remoteLocator, i).String()); err != nil {
+			return err
+		}
 		dt46 := &netlink.SEG6LocalEncap{Action: seg6LocalEndDT46, VrfTable: table}
 		dt46.Flags[nl.SEG6_LOCAL_ACTION], dt46.Flags[nl.SEG6_LOCAL_VRFTABLE] = true, true
 		own := route(0, sid(localLocator, i).String()+"/128", index(vrfName(i)))
 		own.Encap = dt46
-		routes = append(routes, local, remote, own)
+		routes = append(routes, local, own)
 	}
 	for _, r := range routes {
 		if err := netlink.RouteReplace(r); err != nil {
 			return fmt.Errorf("%s: %w", r, err)
 		}
+	}
+	return nil
+}
+
+// nextHops installs routes via the generator in the style of a routing daemon.
+type nextHops struct {
+	style  RouteStyle
+	dev    string
+	index  int
+	paths  int
+	lastID int
+	plain  string // the nexthop object without encapsulation, shared by all its routes
+}
+
+// route adds a route via all paths, SRv6-encapsulated if segment is set.
+func (n *nextHops) route(table int, dst, segment string) error {
+	if n.style == RoutesFRR {
+		if err := netlink.RouteReplace(n.legacy(table, dst, segment)); err != nil {
+			return fmt.Errorf("%s: %w", dst, err)
+		}
+		return nil
+	}
+	id, cmds := n.plain, ""
+	if segment != "" || id == "" {
+		id, cmds = n.objects(segment)
+		if segment == "" {
+			n.plain = id
+		}
+	}
+	family := "-4"
+	if cidr(dst).IP.To4() == nil {
+		family = "-6"
+	}
+	t := "main"
+	if table != 0 {
+		t = fmt.Sprint(table)
+	}
+	// the netlink library has no nexthop objects
+	if err := ipBatch(cmds); err != nil { // a group has no address family
+		return err
+	}
+	return ipBatch(fmt.Sprintf("route replace %s nhid %s table %s proto bgp\n", dst, id, t), family)
+}
+
+// objects returns the commands for one nexthop object per path and, with
+// several, their group, and the ID a route refers to.
+func (n *nextHops) objects(segment string) (id, cmds string) {
+	encap := ""
+	if segment != "" {
+		encap = "encap seg6 mode encap segs " + segment + " "
+	}
+	var ids []string
+	var b strings.Builder
+	for i := range n.paths {
+		n.lastID++
+		ids = append(ids, fmt.Sprint(n.lastID))
+		fmt.Fprintf(&b, "nexthop add id %d %svia %s dev %s onlink\n", n.lastID, encap, underlayNextHop(i), n.dev)
+	}
+	if n.paths == 1 {
+		return ids[0], b.String()
+	}
+	n.lastID++
+	fmt.Fprintf(&b, "nexthop add id %d group %s\n", n.lastID, strings.Join(ids, "/"))
+	return fmt.Sprint(n.lastID), b.String()
+}
+
+func (n *nextHops) legacy(table int, dst, segment string) *netlink.Route {
+	r := &netlink.Route{Table: table, Dst: cidr(dst)}
+	var hops []*netlink.NexthopInfo
+	for i := range n.paths {
+		h := &netlink.NexthopInfo{LinkIndex: n.index}
+		if gw := net.ParseIP(underlayNextHop(i)); r.Dst.IP.To4() != nil {
+			h.Via = &netlink.Via{AddrFamily: netlink.FAMILY_V6, Addr: gw}
+		} else {
+			h.Gw = gw
+		}
+		if segment != "" {
+			h.Encap = &netlink.SEG6Encap{Mode: nl.SEG6_IPTUN_MODE_ENCAP, Segments: []net.IP{net.ParseIP(segment)}}
+		}
+		hops = append(hops, h)
+	}
+	if h := hops[0]; n.paths == 1 {
+		r.LinkIndex, r.Gw, r.Via, r.Encap = h.LinkIndex, h.Gw, h.Via, h.Encap
+	} else {
+		r.MultiPath = hops
+	}
+	return r
+}
+
+// ipBatch runs iproute2 in the current network namespace.
+func ipBatch(cmds string, options ...string) error {
+	c := exec.Command("ip", append(options, "-batch", "-")...)
+	c.Stdin = strings.NewReader(cmds)
+	if out, err := c.CombinedOutput(); err != nil {
+		return fmt.Errorf("ip: %w: %s\n%s", err, out, cmds)
 	}
 	return nil
 }

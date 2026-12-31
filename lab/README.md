@@ -6,7 +6,7 @@ partition whose gateways are attached to both exits. It is the integration test 
 open-dci and runs in CI.
 
 ```
-  partition A (DCI network)    partition B (underlay)     partition C (underlay)
+  partition A (underlay)       partition B (underlay)     partition C (underlay)
   m-a, m-a2 ── leaf-a          m-b, m-b2 ── leaf-b        m-c, m-c2 ── leaf-c
                 │                            │                          │
              spine-a                      spine-b                    spine-c

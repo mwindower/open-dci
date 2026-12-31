@@ -1,8 +1,8 @@
 // Package bench measures how many packets per second a gateway's kernel data
 // path forwards (docs/throughput.md). The device under test (DUT) is a gateway
-// without FRR: open-dci's own code provisions the tenant VRFs, the ingress
-// filter and, in DCI network mode, the veth; the routes FRR would install are
-// static. A generator sends VXLAN from the "fabric" and SRv6 from the "remote
+// without a routing daemon: open-dci's own code provisions the tenant VRFs, the
+// ingress filter and, in DCI network mode, the veth; the routes FRR or zebra-rs
+// would install are static. A generator sends VXLAN from the "fabric" and SRv6 from the "remote
 // gateway" to it, both over the same port, as on a real gateway.
 package bench
 
@@ -64,6 +64,23 @@ func ParseMode(s string) (Mode, error) {
 		return m, nil
 	}
 	return "", fmt.Errorf("mode %q: want %s or %s", s, ModeDefault, ModeDCI)
+}
+
+// RouteStyle is how the routing daemon installs its routes in the kernel.
+type RouteStyle string
+
+const (
+	RoutesFRR   RouteStyle = "frr"      // next hops in the routes (FRR without nexthop groups, as in the lab)
+	RoutesZebra RouteStyle = "zebra-rs" // nexthop objects and groups
+)
+
+// ParseRouteStyle validates a style's name.
+func ParseRouteStyle(s string) (RouteStyle, error) {
+	switch r := RouteStyle(s); r {
+	case RoutesFRR, RoutesZebra:
+		return r, nil
+	}
+	return "", fmt.Errorf("routes %q: want %s or %s", s, RoutesFRR, RoutesZebra)
 }
 
 func tenantVNI(i int) uint32  { return uint32(firstVNI + i) }

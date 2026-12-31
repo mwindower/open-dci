@@ -42,7 +42,11 @@ func ids() map[string]Identity {
 // metal-apiserver, mapped for the gateway's partition (the letter in gw-a1).
 func labConfig(t *testing.T, node string) *config.Config {
 	t.Helper()
-	cfg, err := config.Load("../../lab/configs/" + node + "/open-dci.yaml")
+	path := "../../lab/configs/" + node + "/open-dci.yaml"
+	if node == "gw-a1" {
+		path = "testdata/dci-network.yaml" // no lab gateway uses a DCI network
+	}
+	cfg, err := config.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}

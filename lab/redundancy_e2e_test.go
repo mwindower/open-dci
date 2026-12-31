@@ -109,7 +109,7 @@ func TestExitFailover(t *testing.T) {
 		exit string
 		ifs  []string
 	}{
-		{"exit-a1", []string{"swp1", "swp2", "swp3", "swp4", "swp5"}},
+		{"exit-a1", []string{"swp1", "swp2", "swp3", "swp4"}},
 		{"exit-b2", []string{"swp1", "swp2", "swp3", "swp4"}},
 	} {
 		t.Run(c.exit, func(t *testing.T) {
@@ -164,9 +164,8 @@ func TestGatewaysAreNotTransit(t *testing.T) {
 }
 
 // The transport stays out of the fabric: no leaf or spine has a route into the
-// locator block, in any table. In default-VRF mode (partition B) this depends
-// on the exits announcing locators only to gateways and core; in DCI-network
-// mode (partition A) the transport VRF doesn't exist on them at all.
+// locator block, in any table. This depends on the exits announcing locators only
+// to gateways and core.
 func TestFabricHasNoTransportRoutes(t *testing.T) {
 	for _, n := range []string{"leaf-a", "spine-a", "leaf-b", "spine-b", "leaf-c", "spine-c"} {
 		t.Run(n, func(t *testing.T) {
@@ -181,44 +180,6 @@ func TestFabricHasNoTransportRoutes(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// The core announces each exit link only what its VRF needs (route-maps in
-// configs/core/frr.conf): exit-a1/a2's default VRF gets the exit loopbacks
-// for the VPN relay, never the locator block; their DCI VRF gets the block,
-// never the exit loopbacks.
-func TestCoreAnnouncesPerVRF(t *testing.T) {
-	for _, exit := range []string{"exit-a1", "exit-a2"} {
-		for _, c := range []struct {
-			vrf, want, never string
-		}{
-			{"", "2001:db8:e::b1", "fd00:dc1:"},
-			{"vrf104100", "fd00:dc1:b::/48", "2001:db8:e::"},
-		} {
-			t.Run(exit+"/"+c.vrf, func(t *testing.T) {
-				t.Parallel()
-				args := []string{"ip", "-6", "route", "show"}
-				if c.vrf != "" {
-					args = append(args, "vrf", c.vrf)
-				}
-				waitFor(t, converge, func() error {
-					out, err := lab.Exec(exit, args...)
-					if err != nil {
-						return err
-					}
-					if !strings.Contains(out, c.want) {
-						return fmt.Errorf("no route to %s:\n%s", c.want, out)
-					}
-					for _, l := range strings.Split(out, "\n") {
-						if strings.HasPrefix(l, c.never) && !strings.Contains(l, "dev lo ") {
-							return fmt.Errorf("unexpected route: %s", l)
-						}
-					}
-					return nil
-				})
-			})
-		}
 	}
 }
 
