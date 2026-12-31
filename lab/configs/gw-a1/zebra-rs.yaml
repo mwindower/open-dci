@@ -1,0 +1,82 @@
+# dedicated gateway gw-a1: the operator's base config for zebra-rs, with the DCI network but no
+# tenant VRFs.
+# open-dci adds the tenant VRFs with their L3VNIs and the SRv6 L3VPN at runtime
+# ("open-dci render" shows the exact lines).
+# Both gateways of the pair share the ASN: each drops routes the other one
+# re-announced into the fabric (AS path), which prevents loops and detours.
+interface:                           # unnumbered sessions need router advertisements
+- if-name: uplink0
+  ipv6: {router-advertisements: {send-advertisements: true}}
+- if-name: uplink1
+  ipv6: {router-advertisements: {send-advertisements: true}}
+
+vrf:                                 # the DCI network, an EVPN L3VNI like any tenant's
+- name: vrf104100
+  evpn:
+    route-target:                    # auto-derived ones carry the announcing node's AS (its low
+      export: ["59920:104100"]       # 16 bits); zebra-rs imports by the exact value, so the
+      import: ["59918:104100", "59920:104100", "59922:104100"]   # exits and the partner are listed
+
+# dual-attached: announce only the own prefixes, never transit between the two
+# exits. open-dci replaces the group's policies with its own (DCI-FABRIC-IN/OUT),
+# which do the same; this one covers the time until open-dci runs.
+as-path-set:
+- name: SELF
+  members: ["^$"]
+policy:
+- name: only-self-out
+  entry:
+  - {number: 10, action: permit, match: {as-path: SELF}}
+
+router:
+  bgp:
+    global: {as: 4200000016, router-id: 10.0.0.16}
+    # no "timer adv-interval" here: open-dci sets it together with its peers, as
+    # zebra-rs only passes it on to peers that already exist
+    # BFD: detects a neighbour that stops forwarding while its link stays up (hung
+    # node, one-way link) in 3 x 300 ms (fixed) instead of the hold time
+    bfd: {enabled: true}
+    neighbor-group:
+    - name: FABRIC
+      policy: {out: only-self-out}
+      afi-safi:
+      - {name: ipv4, enabled: true}
+      - {name: ipv6, enabled: true}   # only for the VPN sessions' ends (vpnSource, exit loopbacks)
+      - {name: evpn, enabled: true}
+    interface-neighbor:
+    - {interface: uplink0, neighbor-group: FABRIC, remote-as: external, timers: {hold-time: 9}}
+    - {interface: uplink1, neighbor-group: FABRIC, remote-as: external, timers: {hold-time: 9}}
+    afi-safi:
+    - name: ipv4
+      maximum-paths: 8
+      bestpath: {as-path: {multipath-relax: true}}
+      network: [{prefix: 10.0.0.16/32}]   # the VTEP
+    - name: ipv6
+      maximum-paths: 8
+      bestpath: {as-path: {multipath-relax: true}}
+      network: [{prefix: "2001:db8:e::a11/128"}]
+    # required for the L3VNIs open-dci provisions
+    - {name: evpn, advertise-all-vni: true, kernel-route-exchange: true, encapsulation: vxlan, vtep-source: 10.0.0.16}
+
+    vrf:                             # DCI network: carries the SRv6 transport through the fabric
+    - name: vrf104100                # to the exits; open-dci adds the locator and the loopback
+      rd: 10.0.0.16:1001
+      encapsulation: vxlan
+      evpn: {l3vni: 104100, router-mac: "02:dc:01:00:00:10", advertise-ipv6: true}
+      afi-safi:
+        ipv6: {}
+
+    # BMP: report the VPN and EVPN routes to the monitoring station on the core
+    # (its fixed address on the management network, see topology.clab.yml), as
+    # accepted from each exit (adj-rib-in-post) and as selected (loc-rib)
+    bmp:
+      target:
+      - name: lab
+        address: 172.20.20.200
+        port: 5000
+        min-retry: 1
+        max-retry: 5
+        afi-safi:
+        - {name: vpnv4, adj-rib-in-post: null, loc-rib: null}
+        - {name: vpnv6, adj-rib-in-post: null, loc-rib: null}
+        - {name: evpn, adj-rib-in-post: null, loc-rib: null}

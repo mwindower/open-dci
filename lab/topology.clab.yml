@@ -27,8 +27,8 @@
 # - MTU: machines 9000, uplinks 9216. The pair-A base config has its DCI
 #   devices at 9000; open-dci raises them to 9166 (SRv6 adds 64 B). The exits'
 #   DCI devices are configured with 9166.
-# - VPN routes: each gateway only peers with its exits (the existing fabric
-#   sessions); the exits relay them in a closed ladder between their loopbacks:
+# - VPN routes: each gateway only peers with its exits (sessions of their own
+#   between the IPv6 loopbacks); the exits relay them in a closed ladder between their loopbacks:
 #   each exit peers with both exits of the neighbouring partitions (with three
 #   partitions: both other ones), not with its own partner. exit-a1/a2 reach
 #   the core in the default VRF via swp5.
@@ -42,13 +42,16 @@ topology:
     binds:
       - bin/labnode:/usr/local/bin/labnode:ro   # built by `make lab-up`
       - daemons:/etc/frr/daemons:ro
+  groups:
+    gateway:                        # zebra-rs instead of FRR, built by make zebra-image (lab/zebra/Dockerfile)
+      image: open-dci-lab:zebra-rs-e0f4d6c
   nodes:
     m-a:     { binds: [configs/m-a/node.yaml:/etc/labnode/node.yaml:ro, configs/m-a/frr.conf:/etc/frr/frr.conf] }
     leaf-a:  { binds: [configs/leaf-a/node.yaml:/etc/labnode/node.yaml:ro, configs/leaf-a/frr.conf:/etc/frr/frr.conf] }
     spine-a: { binds: [configs/spine-a/node.yaml:/etc/labnode/node.yaml:ro, configs/spine-a/frr.conf:/etc/frr/frr.conf] }
     exit-a1: { binds: [configs/exit-a1/node.yaml:/etc/labnode/node.yaml:ro, configs/exit-a1/frr.conf:/etc/frr/frr.conf] }
     exit-a2: { binds: [configs/exit-a2/node.yaml:/etc/labnode/node.yaml:ro, configs/exit-a2/frr.conf:/etc/frr/frr.conf] }
-    core:    { binds: [configs/core/node.yaml:/etc/labnode/node.yaml:ro, configs/core/frr.conf:/etc/frr/frr.conf, bin/fakeapi:/usr/local/bin/fakeapi:ro, configs/core/metal-apiserver.yaml:/etc/fakeapi/networks.yaml:ro, bin/dci-controller:/usr/local/bin/dci-controller:ro, configs/core/dci-controller.yaml:/etc/dci-controller/config.yaml:ro, configs/api-token:/etc/dci-controller/gateway-token:ro, configs/core/otelcol.yaml:/etc/otelcol/config.yaml:ro, bin/bmpstation:/usr/local/bin/bmpstation:ro] }
+    core:    { mgmt-ipv4: 172.20.20.200, binds: [configs/core/node.yaml:/etc/labnode/node.yaml:ro, configs/core/frr.conf:/etc/frr/frr.conf, bin/fakeapi:/usr/local/bin/fakeapi:ro, configs/core/metal-apiserver.yaml:/etc/fakeapi/networks.yaml:ro, bin/dci-controller:/usr/local/bin/dci-controller:ro, configs/core/dci-controller.yaml:/etc/dci-controller/config.yaml:ro, configs/api-token:/etc/dci-controller/gateway-token:ro, configs/core/otelcol.yaml:/etc/otelcol/config.yaml:ro, bin/bmpstation:/usr/local/bin/bmpstation:ro] }
     exit-b1: { binds: [configs/exit-b1/node.yaml:/etc/labnode/node.yaml:ro, configs/exit-b1/frr.conf:/etc/frr/frr.conf] }
     exit-b2: { binds: [configs/exit-b2/node.yaml:/etc/labnode/node.yaml:ro, configs/exit-b2/frr.conf:/etc/frr/frr.conf] }
     spine-b: { binds: [configs/spine-b/node.yaml:/etc/labnode/node.yaml:ro, configs/spine-b/frr.conf:/etc/frr/frr.conf] }
@@ -56,18 +59,18 @@ topology:
     m-b:     { binds: [configs/m-b/node.yaml:/etc/labnode/node.yaml:ro, configs/m-b/frr.conf:/etc/frr/frr.conf] }
     m-a2:    { binds: [configs/m-a2/node.yaml:/etc/labnode/node.yaml:ro, configs/m-a2/frr.conf:/etc/frr/frr.conf] }
     m-b2:    { binds: [configs/m-b2/node.yaml:/etc/labnode/node.yaml:ro, configs/m-b2/frr.conf:/etc/frr/frr.conf] }
-    gw-a1:    { binds: [configs/gw-a1/node.yaml:/etc/labnode/node.yaml:ro, configs/gw-a1/frr.conf:/etc/frr/frr.conf, bin/open-dci:/usr/local/bin/open-dci:ro, configs/gw-a1/open-dci.yaml:/etc/open-dci/config.yaml:ro, configs/api-token:/etc/open-dci/api-token:ro] }
-    gw-a2:    { binds: [configs/gw-a2/node.yaml:/etc/labnode/node.yaml:ro, configs/gw-a2/frr.conf:/etc/frr/frr.conf, bin/open-dci:/usr/local/bin/open-dci:ro, configs/gw-a2/open-dci.yaml:/etc/open-dci/config.yaml:ro, configs/api-token:/etc/open-dci/api-token:ro] }
-    gw-b1:    { binds: [configs/gw-b1/node.yaml:/etc/labnode/node.yaml:ro, configs/gw-b1/frr.conf:/etc/frr/frr.conf, bin/open-dci:/usr/local/bin/open-dci:ro, configs/gw-b1/open-dci.yaml:/etc/open-dci/config.yaml:ro, configs/api-token:/etc/open-dci/api-token:ro] }
-    gw-b2:    { binds: [configs/gw-b2/node.yaml:/etc/labnode/node.yaml:ro, configs/gw-b2/frr.conf:/etc/frr/frr.conf, bin/open-dci:/usr/local/bin/open-dci:ro, configs/gw-b2/open-dci.yaml:/etc/open-dci/config.yaml:ro, configs/api-token:/etc/open-dci/api-token:ro] }
+    gw-a1:    { group: gateway, binds: [configs/gw-a1/node.yaml:/etc/labnode/node.yaml:ro, configs/gw-a1/zebra-rs.yaml:/etc/zebra-rs/zebra-rs.yaml:ro, bin/open-dci:/usr/local/bin/open-dci:ro, configs/gw-a1/open-dci.yaml:/etc/open-dci/config.yaml:ro, configs/api-token:/etc/open-dci/api-token:ro] }
+    gw-a2:    { group: gateway, binds: [configs/gw-a2/node.yaml:/etc/labnode/node.yaml:ro, configs/gw-a2/zebra-rs.yaml:/etc/zebra-rs/zebra-rs.yaml:ro, bin/open-dci:/usr/local/bin/open-dci:ro, configs/gw-a2/open-dci.yaml:/etc/open-dci/config.yaml:ro, configs/api-token:/etc/open-dci/api-token:ro] }
+    gw-b1:    { group: gateway, binds: [configs/gw-b1/node.yaml:/etc/labnode/node.yaml:ro, configs/gw-b1/zebra-rs.yaml:/etc/zebra-rs/zebra-rs.yaml:ro, bin/open-dci:/usr/local/bin/open-dci:ro, configs/gw-b1/open-dci.yaml:/etc/open-dci/config.yaml:ro, configs/api-token:/etc/open-dci/api-token:ro] }
+    gw-b2:    { group: gateway, binds: [configs/gw-b2/node.yaml:/etc/labnode/node.yaml:ro, configs/gw-b2/zebra-rs.yaml:/etc/zebra-rs/zebra-rs.yaml:ro, bin/open-dci:/usr/local/bin/open-dci:ro, configs/gw-b2/open-dci.yaml:/etc/open-dci/config.yaml:ro, configs/api-token:/etc/open-dci/api-token:ro] }
     m-c:     { binds: [configs/m-c/node.yaml:/etc/labnode/node.yaml:ro, configs/m-c/frr.conf:/etc/frr/frr.conf] }
     m-c2:    { binds: [configs/m-c2/node.yaml:/etc/labnode/node.yaml:ro, configs/m-c2/frr.conf:/etc/frr/frr.conf] }
     leaf-c:  { binds: [configs/leaf-c/node.yaml:/etc/labnode/node.yaml:ro, configs/leaf-c/frr.conf:/etc/frr/frr.conf] }
     spine-c: { binds: [configs/spine-c/node.yaml:/etc/labnode/node.yaml:ro, configs/spine-c/frr.conf:/etc/frr/frr.conf] }
     exit-c1: { binds: [configs/exit-c1/node.yaml:/etc/labnode/node.yaml:ro, configs/exit-c1/frr.conf:/etc/frr/frr.conf] }
     exit-c2: { binds: [configs/exit-c2/node.yaml:/etc/labnode/node.yaml:ro, configs/exit-c2/frr.conf:/etc/frr/frr.conf] }
-    gw-c1:   { binds: [configs/gw-c1/node.yaml:/etc/labnode/node.yaml:ro, configs/gw-c1/frr.conf:/etc/frr/frr.conf, bin/open-dci:/usr/local/bin/open-dci:ro, configs/gw-c1/open-dci.yaml:/etc/open-dci/config.yaml:ro, configs/api-token:/etc/open-dci/api-token:ro] }
-    gw-c2:   { binds: [configs/gw-c2/node.yaml:/etc/labnode/node.yaml:ro, configs/gw-c2/frr.conf:/etc/frr/frr.conf, bin/open-dci:/usr/local/bin/open-dci:ro, configs/gw-c2/open-dci.yaml:/etc/open-dci/config.yaml:ro, configs/api-token:/etc/open-dci/api-token:ro] }
+    gw-c1:   { group: gateway, binds: [configs/gw-c1/node.yaml:/etc/labnode/node.yaml:ro, configs/gw-c1/zebra-rs.yaml:/etc/zebra-rs/zebra-rs.yaml:ro, bin/open-dci:/usr/local/bin/open-dci:ro, configs/gw-c1/open-dci.yaml:/etc/open-dci/config.yaml:ro, configs/api-token:/etc/open-dci/api-token:ro] }
+    gw-c2:   { group: gateway, binds: [configs/gw-c2/node.yaml:/etc/labnode/node.yaml:ro, configs/gw-c2/zebra-rs.yaml:/etc/zebra-rs/zebra-rs.yaml:ro, bin/open-dci:/usr/local/bin/open-dci:ro, configs/gw-c2/open-dci.yaml:/etc/open-dci/config.yaml:ro, configs/api-token:/etc/open-dci/api-token:ro] }
   links:
     # tenants
     - endpoints: ["m-a:lan0", "leaf-a:swp1"]

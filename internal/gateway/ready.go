@@ -1,12 +1,7 @@
 package gateway
 
 import (
-	"encoding/json"
-	"fmt"
-	"strings"
 	"time"
-
-	"github.com/mwindower/open-dci/internal/frr"
 )
 
 // The gateway announces its locator (and loopback) only while it can deliver
@@ -16,9 +11,9 @@ import (
 // and dropped (the lab measured 1.5-3 s of loss whenever a gateway's links
 // came back). The anycast partner carries the traffic meanwhile.
 
-// readyFallback: a session without End-of-RIB (graceful restart disabled on
-// the peer) counts as converged after this long.
-const readyFallback = 30 * time.Second
+// readySettle: a session counts as converged this long after it came up. It
+// stands in for End-of-RIB, which zebra-rs doesn't show.
+const readySettle = 3 * time.Second
 
 // readyPoll is how often Run checks readiness between reconciles, and
 // readyDebounceN how many polls in a row must agree before it acts: a link flap
@@ -55,78 +50,74 @@ type Readiness struct {
 	Reason string // why not ready
 }
 
-type neighborState struct {
-	State  string                     `json:"bgpState"`
-	UpMsec int64                      `json:"bgpTimerUpMsec"`
-	AFI    map[string]json.RawMessage `json:"addressFamilyInfo"`
-	GR     struct {
-		EndOfRibRecv map[string]bool `json:"endOfRibRecv"`
-	} `json:"gracefulRestartInfo"`
+// bgpPeer is a peer in one address family of "show bgp summary".
+type bgpPeer struct {
+	Neighbor        string `json:"neighbor"`
+	RemoteAS        uint32 `json:"remote_as"`
+	State           string `json:"session_state"`
+	EstablishedMsec int64  `json:"established_msec"`
+	UpDown          string `json:"up_down"`
+	Received        int    `json:"pfx_rcvd"`
+	Sent            int    `json:"pfx_sent"`
 }
 
-// evpnReady: at least one established EVPN session (of the default BGP
-// instance) has delivered its initial table, marked by End-of-RIB, or has been
-// up for readyFallback.
-func evpnReady(neighbors map[string]neighborState) Readiness {
-	if len(neighbors) == 0 {
-		return Readiness{Reason: "no BGP neighbors"}
+// Address families in "show bgp summary".
+const (
+	afEVPN  = "L2VPN EVPN"
+	afVPNv4 = "VPNv4 Unicast"
+	afVPNv6 = "VPNv6 Unicast"
+)
+
+// bgpPeers returns the BGP peers per address family.
+func (g *Gateway) bgpPeers() (map[string][]bgpPeer, error) {
+	var sum struct {
+		AFs []struct {
+			Name  string    `json:"afi_safi"`
+			Peers []bgpPeer `json:"peers"`
+		} `json:"afi_safis"`
+	}
+	if err := g.Zebra.ShowJSON("show bgp summary", &sum); err != nil {
+		return nil, err
+	}
+	out := map[string][]bgpPeer{}
+	for _, af := range sum.AFs {
+		out[af.Name] = af.Peers
+	}
+	return out, nil
+}
+
+// evpnReady: at least one EVPN session has been established for readySettle.
+func evpnReady(peers []bgpPeer) Readiness {
+	if len(peers) == 0 {
+		return Readiness{Reason: "no EVPN neighbors"}
 	}
 	waiting := false
-	for _, n := range neighbors {
-		if _, evpn := n.AFI["l2VpnEvpn"]; !evpn || n.State != "Established" {
+	for _, p := range peers {
+		if p.State != "Established" {
 			continue
 		}
-		if n.GR.EndOfRibRecv["l2VpnEvpn"] || time.Duration(n.UpMsec)*time.Millisecond >= readyFallback {
+		if time.Duration(p.EstablishedMsec)*time.Millisecond >= readySettle {
 			return Readiness{Ready: true}
 		}
 		waiting = true
 	}
 	if waiting {
-		return Readiness{Reason: "waiting for the fabric's EVPN routes (End-of-RIB)"}
+		return Readiness{Reason: "waiting for the fabric's EVPN routes"}
 	}
 	return Readiness{Reason: "no established EVPN session"}
 }
 
-// readiness evaluates the BGP neighbors. If FRR can't be asked (e.g. while the
-// base system reloads it), the last known state stays: a failed query is no
-// reason to withdraw, nor to announce.
+// readiness evaluates the EVPN sessions. If zebra-rs can't be asked, the last
+// known state stays: a failed query is no reason to withdraw, nor to announce.
 func (g *Gateway) readiness() Readiness {
-	var nb map[string]neighborState
-	err := g.FRR.ShowJSON("show bgp neighbors", &nb)
-	if err == nil && len(nb) == 0 {
-		// a base config always has neighbors: an empty answer is FRR in
-		// the middle of a reload, not a gateway without sessions
-		err = fmt.Errorf("no neighbors")
-	}
+	peers, err := g.bgpPeers()
 	if err != nil {
 		r := g.lastReadiness
 		if !r.Ready {
-			r.Reason = "show bgp neighbors: " + err.Error()
+			r.Reason = err.Error()
 		}
 		return r
 	}
-	g.lastReadiness = evpnReady(nb)
-	g.evpnSessions = map[string]bool{}
-	for name, n := range nb {
-		if _, evpn := n.AFI["l2VpnEvpn"]; evpn && n.State == "Established" {
-			g.evpnSessions[name] = true
-		}
-	}
+	g.lastReadiness = evpnReady(peers[afEVPN])
 	return g.lastReadiness
-}
-
-// resetsSessions tells whether applying the missing lines resets one of the
-// established EVPN sessions: FRR resets a session that gets a new address
-// family (here the VPN families on the base session to the exit, at the first
-// apply). The readiness was judged on the session before the reset; once it
-// is back, it needs to converge again.
-func resetsSessions(missing []frr.Line, evpnSessions map[string]bool) bool {
-	for _, l := range missing {
-		f := strings.Fields(l.Text)
-		if len(f) == 3 && f[0] == "neighbor" && f[2] == "activate" && evpnSessions[f[1]] &&
-			len(l.Context) == 2 && !strings.Contains(l.Context[0], " vrf ") && strings.HasPrefix(l.Context[1], "address-family ") {
-			return true
-		}
-	}
-	return false
 }

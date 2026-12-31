@@ -58,6 +58,12 @@ func main() {
 		// it survives the exec below; tini (pid 1 afterwards) reaps it
 		log.Info("sidecar started", "cmd", c, "pid", cmd.Process.Pid)
 	}
+	if len(spec.Daemon) > 0 {
+		argv := append([]string{"/sbin/tini", "--"}, spec.Daemon...)
+		if err := syscall.Exec(argv[0], argv, os.Environ()); err != nil {
+			fail(log, "exec "+spec.Daemon[0], err)
+		}
+	}
 	// Without vtysh.conf every vtysh call prints a misleading
 	// "frr.conf processing failure: 11".
 	if err := os.WriteFile("/etc/frr/vtysh.conf", []byte("service integrated-vtysh-config\n"), 0o644); err != nil {

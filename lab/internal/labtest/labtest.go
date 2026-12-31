@@ -66,6 +66,9 @@ func (l Lab) Ping(node, dst string, size int) error {
 // BGPEstablished returns nil if node has at least one BGP peer and all peers
 // in all address families (and VRFs) are Established.
 func (l Lab) BGPEstablished(node string) error {
+	if IsGateway(node) {
+		return l.zebraEstablished(node)
+	}
 	var vrfs map[string]map[string]json.RawMessage
 	if err := l.VtyshJSON(node, "show bgp vrf all summary", &vrfs); err != nil {
 		return err

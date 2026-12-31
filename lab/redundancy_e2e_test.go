@@ -39,25 +39,26 @@ func TestFailover(t *testing.T) {
 // each), both with the pair's anycast SID.
 func TestBothPathsSameSID(t *testing.T) {
 	for _, c := range []struct {
-		gw, loc string // loc: the remote pair's locator
-		dst     machine
-		rds     []string
+		gw  string
+		dst machine
+		rds []string
 	}{
-		{"gw-a1", "fd00:dc1:b::", mB, []string{"10.0.1.16:4011", "10.0.1.17:4011"}},
-		{"gw-b2", "fd00:dc1:a::", mA2, []string{"10.0.0.16:3982", "10.0.0.17:3982"}},
+		{"gw-a1", mB, []string{"10.0.1.16:4011", "10.0.1.17:4011"}},
+		{"gw-b2", mA2, []string{"10.0.0.16:3982", "10.0.0.17:3982"}},
 	} {
 		for _, rd := range c.rds {
 			t.Run(c.gw+"/"+rd, func(t *testing.T) {
 				t.Parallel()
 				waitFor(t, converge, func() error {
-					out, err := lab.Vtysh(c.gw, "show bgp ipv4 vpn rd "+rd+" "+c.dst.net4)
+					out, err := lab.Vtyctl(c.gw, "show bgp vpnv4 "+c.dst.net4)
 					if err != nil {
 						return err
 					}
-					// FRR shows the SID as locator + label (transposition);
-					// 10.6 appends ", sid structure=...", 10.4 ends the line
-					if !strings.Contains(out, "Remote SID: "+c.loc+",") && !strings.Contains(out, "Remote SID: "+c.loc+"\n") {
-						return fmt.Errorf("no path via rd %s with SID in %s:\n%s", rd, c.loc, out)
+					// one block per RD
+					_, block, _ := strings.Cut(out, "Route Distinguisher: "+rd+"\n")
+					block, _, _ = strings.Cut(block, "Route Distinguisher: ")
+					if !strings.Contains(block, "Remote SID: "+c.dst.sid+" ") {
+						return fmt.Errorf("no path via rd %s with SID %s:\n%s", rd, c.dst.sid, out)
 					}
 					return nil
 				})
@@ -73,17 +74,14 @@ func TestGatewaysPeerWithTheirExit(t *testing.T) {
 	for _, g := range gateways {
 		t.Run(g.name, func(t *testing.T) {
 			t.Parallel()
-			var sum struct {
-				Peers map[string]struct {
-					State string `json:"state"`
-				} `json:"peers"`
-			}
-			if err := lab.VtyshJSON(g.name, "show bgp ipv4 vpn summary", &sum); err != nil {
-				t.Fatal(err)
-			}
-			if len(sum.Peers) != 2 || sum.Peers["uplink0"].State != "Established" || sum.Peers["uplink1"].State != "Established" {
-				t.Fatalf("want exactly the two exit sessions (uplink0/1, Established), got %+v", sum.Peers)
-			}
+			p := g.name[3:4]
+			waitFor(t, converge, func() error {
+				peers, err := lab.ZebraVPNPeers(g.name)
+				if err != nil || len(peers) != 2 || peers["2001:db8:e::"+p+"1"] != "Established" || peers["2001:db8:e::"+p+"2"] != "Established" {
+					return fmt.Errorf("want exactly the two exit sessions (Established), got %v %v", peers, err)
+				}
+				return nil
+			})
 		})
 	}
 	// the exits hold the routes of every gateway (relay), but import none
@@ -250,7 +248,7 @@ func TestExitLadder(t *testing.T) {
 			}
 		}
 		for i, n := range []string{"1", "2"} {
-			cases = append(cases, exitCase{"exit-" + p + n, append([]string{"swp3", "swp4"}, others...), all[p][1-i]})
+			cases = append(cases, exitCase{"exit-" + p + n, append([]string{"2001:db8:e::" + p + "11", "2001:db8:e::" + p + "12"}, others...), all[p][1-i]})
 		}
 	}
 	for _, c := range cases {

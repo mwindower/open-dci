@@ -64,14 +64,10 @@ func events(old, cur gateway.Snapshot) []event {
 		}
 	}
 	if cur.Applies > old.Applies {
-		add("frr.applied", info, "missing FRR lines applied", attribute.Int("open_dci.frr.lines", cur.LastApplied))
+		add("config.applied", info, "missing zebra-rs lines applied", attribute.Int("open_dci.config.lines", cur.LastApplied))
 	}
 	if cur.Removals > old.Removals {
-		add("frr.removed", info, "stale FRR lines removed")
-	}
-	if n := cur.BestPathRecoveries - old.BestPathRecoveries; cur.BestPathRecoveries > old.BestPathRecoveries {
-		add("bestpath.recovered", warn, "best-path selection re-run for prefixes without best path",
-			attribute.Int64("open_dci.prefixes", int64(n)))
+		add("config.removed", info, "stale zebra-rs lines removed")
 	}
 
 	if cur.Status == old.Status || cur.Status == nil {

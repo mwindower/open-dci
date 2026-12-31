@@ -2,6 +2,15 @@
 
 Guidance for AI agents working in this repository.
 
+## This branch: spike/zebra-rs
+
+The gateways run zebra-rs instead of FRR; everything else in the lab stays on FRR. Read
+`docs/zebra-rs-spike.md` first: it overrides what this file says about FRR *on the gateways*
+(`internal/frr` → `internal/zebra`, `vtysh` → `vtyctl`, base config
+`lab/configs/gw-*/zebra-rs.yaml`, peers by address). `make zebra-image` builds the gateway
+image. Capture `internal/zebra/testdata/gw-a1.running.formal` with
+`vtyctl show "show running-config formal"`. The website and packaging aren't ported.
+
 ## What this is
 
 `open-dci` stitches tenant VRFs across independent EVPN/VXLAN domains (e.g. metal-stack

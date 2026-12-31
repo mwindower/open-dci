@@ -3,16 +3,22 @@
 package lab
 
 import (
-	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/mwindower/open-dci/lab/internal/labtest"
 )
 
 // The safety net: only prefixes in a network's allowlist leave or enter its
-// VRF, and a peer only delivers routes with configured route targets, up to
-// maxPrefixes. Each test breaks one side on purpose and checks that the other
+// VRF, and a peer only delivers routes with configured route targets. Each test breaks one side on purpose and checks that the other
 // side holds.
+
+// settle is how long a route gets to show up where it must not (a change
+// crosses all partitions in 2-4 s).
+const settle = 8 * time.Second
 
 // vtyshConf runs configuration commands on node (inside "configure").
 func vtyshConf(node string, cmds ...string) error {
@@ -24,15 +30,25 @@ func vtyshConf(node string, cmds ...string) error {
 	return err
 }
 
-// hasRoute reports whether node's FRR knows prefix in the given BGP table,
-// e.g. "vrf vrf3981 ipv4 unicast" or "ipv4 vpn".
+// hasRoute reports whether node knows prefix in the given BGP table, e.g.
+// "vrf vrf3981 ipv4 unicast" or "ipv4 vpn". A gateway's VPN tables also hold
+// its own routes that its policy keeps back: ask an exit what was exported.
 func hasRoute(node, table, prefix string) bool {
+	if labtest.IsGateway(node) {
+		routes, _ := lab.ZebraRoutes(node, table)
+		return slices.ContainsFunc(routes, func(r labtest.ZebraRoute) bool { return r.Prefix == prefix })
+	}
 	out, err := lab.Vtysh(node, "show bgp "+table+" "+prefix)
 	return err == nil && !strings.Contains(out, "Network not in table") && strings.Contains(out, "Paths:")
 }
 
 func absent(node, table, prefix string) func() error {
 	return func() error {
+		if labtest.IsGateway(node) {
+			if _, err := lab.ZebraRoutes(node, table); err != nil {
+				return err
+			}
+		}
 		if hasRoute(node, table, prefix) {
 			return fmt.Errorf("%s: %s is in %q", node, prefix, table)
 		}
@@ -67,9 +83,10 @@ func TestExportFilter(t *testing.T) {
 			waitFor(t, converge, present(gw, "vrf vrf3981 ipv4 unicast", p)) // announced and learned
 		}
 	}
+	time.Sleep(settle)
 	for _, p := range []string{stray + "/32", "0.0.0.0/0"} {
 		for _, c := range []struct{ node, table string }{
-			{"gw-a1", "ipv4 vpn"}, {"gw-a2", "ipv4 vpn"}, // not exported
+			{"exit-a1", "ipv4 vpn"}, {"exit-a2", "ipv4 vpn"}, // not exported
 			{"gw-b1", "ipv4 vpn"}, {"gw-b2", "ipv4 vpn"},
 			{"gw-b1", "vrf vrf4011 ipv4 unicast"},
 			{"m-b", "ipv4 unicast"},
@@ -88,18 +105,19 @@ func TestExportFilter(t *testing.T) {
 // doesn't import it into the tenant VRF.
 func TestImportFilter(t *testing.T) {
 	const stray = "10.99.1.1"
-	const extra = "ip prefix-list DCI-vrf4011-v4 seq 1000 permit 10.99.0.0/16 le 32"
+	const extra = "prefix-set DCI-vrf4011 prefixes 10.99.0.0/16"
 	// a line open-dci never applied: it neither removes nor needs it
-	if err := vtyshConf("gw-b1", extra); err != nil {
+	if err := lab.ZebraApply("gw-b1", "set "+extra+" le 32"); err != nil {
 		t.Fatal(err)
 	}
-	defer vtyshConf("gw-b1", "no "+extra)
+	defer lab.ZebraApply("gw-b1", "delete "+extra)
 	if _, err := lab.Exec("m-b", "ip", "addr", "add", stray+"/32", "dev", "lo"); err != nil {
 		t.Fatal(err)
 	}
 	defer lab.Exec("m-b", "ip", "addr", "del", stray+"/32", "dev", "lo")
 
-	waitFor(t, converge, present("gw-a1", "ipv4 vpn", stray+"/32")) // gw-b1 exported it
+	waitFor(t, converge, present("exit-a1", "ipv4 vpn", stray+"/32")) // gw-b1 exported it
+	time.Sleep(settle)
 	for _, c := range []struct{ node, table string }{
 		{"gw-a1", "vrf vrf3981 ipv4 unicast"},
 		{"gw-a2", "vrf vrf3981 ipv4 unicast"},
@@ -122,14 +140,23 @@ func TestPeerRouteTargetFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lab.Exec("gw-b1", "pkill", "-CONT", "-f", "open-dci run")
-	vrf := []string{"router bgp 4200000026 vrf vrf4011", "address-family ipv4 unicast"}
-	if err := vtyshConf("gw-b1", append(vrf, "rt vpn export 65535:1999")...); err != nil {
+	swap := func(from, to string) error {
+		return lab.ZebraApply("gw-b1",
+			"delete vrf vrf4011 ipv4 route-target export "+from, "set vrf vrf4011 ipv4 route-target export "+to,
+			"delete ext-community-set DCI-vrf4011 members rt:"+from, "set ext-community-set DCI-vrf4011 members rt:"+to)
+	}
+	if err := swap("65535:1001", "65535:1999"); err != nil {
 		t.Fatal(err)
 	}
-	defer vtyshConf("gw-b1", append(vrf, "rt vpn both 65535:1001")...)
+	restored := false
+	defer func() {
+		if !restored {
+			swap("65535:1999", "65535:1001")
+		}
+	}()
 
 	waitFor(t, converge, func() error { // gw-b1 really sends the foreign RT only
-		out, err := lab.Vtysh("gw-b1", "show bgp "+fromB1+" "+mB.net4)
+		out, err := lab.Vtysh("exit-a1", "show bgp "+fromB1+" "+mB.net4)
 		if err != nil || !strings.Contains(out, "Extended Community: RT:65535:1999\n") {
 			return fmt.Errorf("foreign RT not exported yet: %v\n%s", err, out)
 		}
@@ -143,56 +170,13 @@ func TestPeerRouteTargetFilter(t *testing.T) {
 	waitFor(t, converge, func() error { return lab.Ping("m-a", mB.v4, 0) })
 	waitFor(t, converge, func() error { return lab.Ping("m-a2", mB2.v4, 0) })
 
-	if err := vtyshConf("gw-b1", append(vrf, "rt vpn both 65535:1001")...); err != nil {
+	if err := swap("65535:1999", "65535:1001"); err != nil {
 		t.Fatal(err)
 	}
+	restored = true
 	for _, gw := range pairA {
 		waitFor(t, converge, present(gw, fromB1, mB.net4))
 	}
-}
-
-// A peer that sends more VPN prefixes than maxPrefixes loses its session (here
-// the exit, so gw-a1 drops out; its partner keeps the partition connected).
-// open-dci restores the configured limit; the session comes back after a
-// clear, as FRR keeps it down until then.
-func TestMaxPrefixes(t *testing.T) {
-	const peer = "uplink0" // the session to the exit, carrying all partitions' routes
-	if err := vtyshConf("gw-a1", "router bgp 4200000016", "address-family ipv4 vpn", "neighbor "+peer+" maximum-prefix 1"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, converge, func() error {
-		var nb map[string]struct {
-			State  string `json:"bgpState"`
-			Reason string `json:"lastResetDueTo"`
-			// FRR 10.4 reports the reset as "BGP Notification send" and
-			// flags the limit separately
-			Exceeded bool `json:"prefixesConfigExceedMax"`
-		}
-		if err := lab.VtyshJSON("gw-a1", "show bgp neighbors "+peer, &nb); err != nil {
-			return err
-		}
-		if n := nb[peer]; n.State == "Established" || !n.Exceeded && !strings.Contains(strings.ToLower(n.Reason), "prefix") {
-			b, _ := json.Marshal(n)
-			return fmt.Errorf("session not torn down by the prefix limit: %s", b)
-		}
-		return nil
-	})
-	// open-dci puts the configured limit back (drift); then restart the session
-	waitFor(t, heal, func() error {
-		out, err := lab.Vtysh("gw-a1", "show running-config")
-		if err != nil {
-			return err
-		}
-		if strings.Contains(out, "maximum-prefix 1\n") {
-			return fmt.Errorf("limit not restored yet")
-		}
-		return nil
-	})
-	if _, err := lab.Vtysh("gw-a1", "clear bgp "+peer); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, converge, func() error { return opendci("gw-a1", "status") })
-	waitFor(t, converge, func() error { return lab.Ping("m-a", mB.v4, 0) })
 }
 
 // An aggregate disappears everywhere once its partition has no more specific

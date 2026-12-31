@@ -2,7 +2,7 @@
 # with gw-b1): two uplinks into partition B's fabric, each
 # carrying underlay IPv4, EVPN, the VPN routes and the SRv6 transport (IPv6).
 waitInterfaces: [uplink0, uplink1]
-loopback: [10.0.1.17/32]
+loopback: [10.0.1.17/32, "2001:db8:e::b12/128"]   # VTEP; own end of the VPN sessions
 interfaces:
   - {name: uplink0, mtu: 9216}
   - {name: uplink1, mtu: 9216}
@@ -15,3 +15,6 @@ sidecars:
   - [/usr/bin/env, "OTEL_EXPORTER_OTLP_ENDPOINT=http://core:4318", OTEL_METRIC_EXPORT_INTERVAL=2000,
      /usr/local/bin/open-dci, run, -c, /etc/open-dci/config.yaml, --listen, ":9469",
      --api-listen, ":9470", --api-token-file, /etc/open-dci/api-token]
+# zebra-rs instead of FRR, with the operator's base config; restarted when it
+# ends, as systemd would do
+daemon: [/bin/sh, -c, "while :; do zebra-rs --yang-path /usr/share/zebra-rs/yang --config-file /etc/zebra-rs/zebra-rs.yaml; sleep 1; done"]

@@ -4,18 +4,16 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strconv"
-	"strings"
 
 	"github.com/vishvananda/netlink"
 
 	"github.com/mwindower/open-dci/internal/config"
-	"github.com/mwindower/open-dci/internal/frr"
 	"github.com/mwindower/open-dci/internal/kernel"
+	"github.com/mwindower/open-dci/internal/zebra"
 )
 
 // screen sets aside the API networks that can't be provisioned on this
-// gateway because the kernel or FRR already use their names, VNI or table
+// gateway because the kernel or zebra-rs already use their names, VNI or table
 // for something open-dci didn't create (e.g. a VRF of the base config).
 // Provisioning one of them would fail the whole reconcile, every round, and
 // leave all other networks unreconciled: one bad write through the API
@@ -26,7 +24,7 @@ import (
 // Plan screens the wanted config (unscreened) every round, so a network
 // applies once its conflict is gone; Config is the screened config until
 // takeAPI adopts a new one. Must run on Run's goroutine (or a command's).
-func (g *Gateway) screen(running string) {
+func (g *Gateway) screen(base zebra.Base) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	wanted := g.Config
@@ -41,11 +39,10 @@ func (g *Gateway) screen(running string) {
 	if !g.SkipKernel {
 		links, _ = netlink.LinkList() // without it, the kernel checks pass; the reconcile reports the error
 	}
-	vnis := frrVNIs(running)
-	prev, _ := os.ReadFile(g.StateFile)
-	asn := ""
-	if b, err := frr.DiscoverBase(running); err == nil {
-		asn = strconv.FormatUint(uint64(b.ASN), 10)
+	raw, _ := os.ReadFile(g.StateFile)
+	prev := map[string]bool{} // VRF instances open-dci added
+	if b, _ := zebra.DiscoverBase(zebra.Parse(string(raw)), ""); b.VRFInstances != nil {
+		prev = b.VRFInstances
 	}
 	out := *wanted
 	out.Networks = nil
@@ -56,7 +53,7 @@ func (g *Gateway) screen(running string) {
 		}
 		reason := kernelConflict(n, links, g.SkipKernel)
 		if reason == "" {
-			reason = frrConflict(n, wanted, vnis, running, string(prev), asn, links, g.SkipKernel)
+			reason = zebraConflict(n, wanted, base, prev, links, g.SkipKernel)
 		}
 		if reason == "" {
 			out.Networks = append(out.Networks, n)
@@ -100,14 +97,13 @@ func kernelConflict(n config.Network, links []netlink.Link, skip bool) string {
 	return ""
 }
 
-// frrConflict: FRR maps n's VNI to a VRF that isn't one of open-dci's, or
-// has a BGP instance for n's VRF that open-dci didn't add.
-func frrConflict(n config.Network, cfg *config.Config, vnis map[uint32]string, running, prev, asn string, links []netlink.Link, skip bool) string {
-	if vrf, ok := vnis[n.VNI]; ok && vrf != n.VRF && !slices.ContainsFunc(cfg.Networks, func(o config.Network) bool { return o.VRF == vrf }) {
-		return fmt.Sprintf("VNI %d belongs to FRR vrf %s", n.VNI, vrf)
+// zebraConflict: zebra-rs maps n's VNI to a VRF that isn't one of open-dci's,
+// or has a BGP instance for n's VRF that open-dci didn't add (added).
+func zebraConflict(n config.Network, cfg *config.Config, base zebra.Base, added map[string]bool, links []netlink.Link, skip bool) string {
+	if vrf, ok := base.L3VNIs[n.VNI]; ok && vrf != n.VRF && !slices.ContainsFunc(cfg.Networks, func(o config.Network) bool { return o.VRF == vrf }) {
+		return fmt.Sprintf("VNI %d belongs to zebra-rs vrf %s", n.VNI, vrf)
 	}
-	instance := "router bgp " + asn + " vrf " + n.VRF
-	if asn == "" || !hasLine(running, instance) || hasLine(prev, instance) {
+	if !base.VRFInstances[n.VRF] || added[n.VRF] {
 		return ""
 	}
 	if !skip && slices.ContainsFunc(links, func(l netlink.Link) bool {
@@ -115,35 +111,7 @@ func frrConflict(n config.Network, cfg *config.Config, vnis map[uint32]string, r
 	}) {
 		return "" // provisioned by open-dci (the state file is gone)
 	}
-	return fmt.Sprintf("FRR has a BGP instance for vrf %s that open-dci didn't add", n.VRF)
-}
-
-// frrVNIs returns the VNIs of the FRR VRFs ("vrf X" / " vni N").
-func frrVNIs(running string) map[uint32]string {
-	out := map[uint32]string{}
-	for _, l := range frr.Parse(running) {
-		if len(l.Context) != 1 || !strings.HasPrefix(l.Context[0], "vrf ") {
-			continue
-		}
-		f := strings.Fields(l.Text)
-		if len(f) < 2 || f[0] != "vni" {
-			continue
-		}
-		if v, err := strconv.ParseUint(f[1], 10, 32); err == nil {
-			out[uint32(v)] = strings.TrimPrefix(l.Context[0], "vrf ")
-		}
-	}
-	return out
-}
-
-// hasLine reports whether a top-level line exists in an FRR configuration.
-func hasLine(cfg, line string) bool {
-	for _, l := range strings.Split(cfg, "\n") {
-		if strings.TrimRight(l, " ") == line {
-			return true
-		}
-	}
-	return false
+	return fmt.Sprintf("zebra-rs has a BGP instance for vrf %s that open-dci didn't add", n.VRF)
 }
 
 // Blocked returns the API networks that the last reconcile set aside.

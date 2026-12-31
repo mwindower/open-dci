@@ -37,7 +37,7 @@ func TestValidate(t *testing.T) {
 	}{
 		{"valid", func(*Spec) {}, ""},
 		{"duplicate table", func(s *Spec) { s.VRFs = append(s.VRFs, VRF{Name: "vrf2", Table: 1000}) }, "duplicate vrf"},
-		{"vni without bridge", func(s *Spec) { s.Bridge = nil }, "require a bridge"},
+		{"vni with vlan but no bridge", func(s *Spec) { s.Bridge = nil }, "go together"},
 		{"vni unknown vrf", func(s *Spec) { s.VNIs[0].VRF = "nope" }, "unknown vrf"},
 		{"bad vtep", func(s *Spec) { s.VNIs[0].Local = "x" }, "local"},
 		{"empty sidecar", func(s *Spec) { s.Sidecars = [][]string{{}} }, "empty sidecar"},

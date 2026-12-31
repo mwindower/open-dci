@@ -1,0 +1,78 @@
+[
+  {
+    "prefix": "10.0.16.0/24",
+    "valid": true,
+    "best": true,
+    "internal": false,
+    "route_type": "eBGP",
+    "next_hop": "10.0.1.16",
+    "weight": 0,
+    "as_path": "64086.59928 64086.59922 64086.59920",
+    "origin": "i",
+    "ext_community": "rt:65535:1001",
+    "large_community": "4200000026:0:2"
+  },
+  {
+    "prefix": "10.0.16.0/24",
+    "valid": true,
+    "best": true,
+    "internal": false,
+    "route_type": "eBGP",
+    "next_hop": "10.0.1.16",
+    "weight": 0,
+    "as_path": "64086.59928 64086.59918 64086.59920",
+    "origin": "i",
+    "ext_community": "rt:65535:1001",
+    "large_community": "4200000026:0:2"
+  },
+  {
+    "prefix": "10.0.32.0/24",
+    "valid": true,
+    "best": true,
+    "internal": false,
+    "route_type": "eBGP",
+    "next_hop": "10.0.1.16",
+    "metric": 0,
+    "weight": 32768,
+    "origin": "i"
+  },
+  {
+    "prefix": "10.0.32.10/32",
+    "valid": true,
+    "best": true,
+    "internal": false,
+    "route_type": "eBGP",
+    "next_hop": "10.0.1.16",
+    "weight": 0,
+    "as_path": "64086.59928 64086.59927 64086.59925 64086.59929",
+    "origin": "?",
+    "ext_community": "rt:59925:4011 opaque:VXLAN rmac:e6:87:fb:0e:59:ae",
+    "large_community": "4200000026:0:3"
+  },
+  {
+    "prefix": "10.0.48.0/24",
+    "valid": true,
+    "best": true,
+    "internal": false,
+    "route_type": "eBGP",
+    "next_hop": "10.0.1.16",
+    "weight": 0,
+    "as_path": "64086.59928 64086.59938 64086.59940",
+    "origin": "i",
+    "ext_community": "rt:65535:1001",
+    "large_community": "4200000026:0:2"
+  },
+  {
+    "prefix": "10.0.48.0/24",
+    "valid": true,
+    "best": true,
+    "internal": false,
+    "route_type": "eBGP",
+    "next_hop": "10.0.1.16",
+    "weight": 0,
+    "as_path": "64086.59928 64086.59938 64086.59940",
+    "origin": "i",
+    "ext_community": "rt:65535:1001",
+    "large_community": "4200000026:0:2"
+  }
+]

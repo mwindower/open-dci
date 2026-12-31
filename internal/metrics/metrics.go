@@ -1,6 +1,6 @@
 // Package metrics serves what "open-dci run" publishes (gateway.Monitor) over
 // HTTP: Prometheus metrics on /metrics and the gateway's health on /healthz.
-// Both read the last published snapshot, so a scrape never calls into FRR.
+// Both read the last published snapshot, so a scrape never calls into zebra-rs.
 package metrics
 
 import (
@@ -82,20 +82,18 @@ var (
 	statusTSDesc   = desc("status_timestamp_seconds", "When the status was last collected.")
 	locatorDesc    = desc("locator_state", "1 for the locator's current state: announced, withheld (waiting for the fabric), withdrawn (unhealthy) or drained.", "state")
 	healthOKDesc   = desc("dataplane_healthy", "1 if the data-plane checks pass; open-dci run withdraws the gateway otherwise.")
-	missingDesc    = desc("frr_missing_lines", "Rendered FRR lines missing from the running configuration (drift).")
+	missingDesc    = desc("config_missing_lines", "Rendered zebra-rs lines missing from the running configuration (drift).")
 	reconcileDesc  = desc("reconciles_total", "Reconciles since start.")
 	reconErrDesc   = desc("reconcile_errors_total", "Failed reconciles since start.")
-	appliesDesc    = desc("frr_applies_total", "Reconciles that applied missing FRR lines (drift repaired).")
-	removalsDesc   = desc("frr_removals_total", "Reconciles that removed stale FRR lines.")
+	appliesDesc    = desc("config_applies_total", "Reconciles that applied missing zebra-rs lines (drift repaired).")
+	removalsDesc   = desc("config_removals_total", "Reconciles that removed stale zebra-rs lines.")
 	withdrawDesc   = desc("withdrawals_total", "Times the health checks withdrew the gateway.")
-	bestPathDesc   = desc("bestpath_recoveries_total", "Prefixes without best path (FRR never selected one) whose best-path selection run re-ran.")
 	lastReconDesc  = desc("last_reconcile_timestamp_seconds", "When the last successful reconcile finished.")
 	peerUpDesc     = desc("peer_established", "1 if the VPN session is established.", "peer")
 	peerPfxDesc    = desc("peer_vpn_prefixes", "VPN prefixes accepted from or sent to a peer.", "peer", "family", "direction")
 	l3vniDesc      = desc("network_l3vni_up", "1 if the network's L3VNI is up.", "vrf", "vni")
 	sidDesc        = desc("network_sid", "1 if the network has its End.DT46 SID.", "vrf", "sid")
 	routesDesc     = desc("network_prefixes", "Best paths in the tenant VRF: local (own partition) or remote (VPN).", "vrf", "family", "origin")
-	noBestDesc     = desc("network_no_best_path", "Prefixes with valid paths but none selected (a silent black hole).", "vrf")
 	strictDesc     = desc("kernel_vrf_strict_mode", "1 if net.vrf.strict_mode=1 (required for End.DT46).")
 	filterDesc     = desc("filter_dropped_packets_total", "Packets dropped by a rule of the SRv6 ingress filter.", "rule")
 	filterRulesDsc = desc("filter_rules", "Rules installed in the SRv6 ingress filter.")
@@ -142,7 +140,6 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 	counter(appliesDesc, float64(s.Applies))
 	counter(removalsDesc, float64(s.Removals))
 	counter(withdrawDesc, float64(s.Withdrawals))
-	counter(bestPathDesc, float64(s.BestPathRecoveries))
 	if !s.LastReconcile.IsZero() {
 		gauge(lastReconDesc, float64(s.LastReconcile.Unix()))
 	}
@@ -177,7 +174,6 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 		gauge(routesDesc, float64(n.LocalV6), n.VRF, "ipv6", "local")
 		gauge(routesDesc, float64(n.RemoteV4), n.VRF, "ipv4", "remote")
 		gauge(routesDesc, float64(n.RemoteV6), n.VRF, "ipv6", "remote")
-		gauge(noBestDesc, float64(n.NoBestPath), n.VRF)
 	}
 
 	if api := st.API; api != nil {

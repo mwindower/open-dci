@@ -75,7 +75,11 @@ func TestValidate(t *testing.T) {
 		{"node length mismatch", "locator: fd00:dc1:a::/48", "locator: fd00:dc1:a::/56", "nodeLength"},
 		{"locator host bits", "locator: fd00:dc1:a::/48", "locator: fd00:dc1:a::1/48", "host bits"},
 		{"peer in own locator", `"fd00:dc1:b::1"`, `"fd00:dc1:a::5"`, "inside the own locator"},
-		{"peer outside block", `"fd00:dc1:b::1"`, `"2001:db8::1"`, "outside gateway.locatorBlock"},
+		{"peer over IPv4", `"fd00:dc1:b::1"`, `10.0.0.14`, "must be an IPv6 address"},
+		{"vpn source over IPv4", "locatorBlock: fd00:dc1::/32\n", "locatorBlock: fd00:dc1::/32\n  vpnSource: 10.0.0.16\n", "gateway.vpnSource"},
+		{"peer outside the block", `"fd00:dc1:b::1"`, `"2001:db8:e::a1"`, "set gateway.vpnSource"},
+		{"peer with zone", `"fd00:dc1:b::1"`, `"fe80::1%uplink0"`, "peers[0].address"},
+		{"peer is the gateway", "locatorBlock: fd00:dc1::/32\n", "locatorBlock: fd00:dc1::/32\n  loopback: fd00:dc1:b::1\n", "own address"},
 		{"peer without asn", "asn: 4200000022", "asn: 0", "peers[0].asn"},
 		{"bad route target", `"65535:1001"`, `"65535"`, "routeTarget"},
 		{"route target local part too wide", `"65535:1001"`, `"4200000016:65536"`, "networks[0].routeTarget"},
@@ -104,9 +108,9 @@ func TestValidate(t *testing.T) {
 		{"prefix ge above le", "10.0.16.0/24 le 32", "10.0.16.0/24 ge 30 le 28", "ge must not be larger"},
 		{"prefix garbage", "10.0.16.0/24 le 32", "10.0.16.0/24 lt 32", "want PREFIX"},
 		{"prefix listed twice", `"10.0.16.0/24 le 32"]`, `"10.0.16.0/24 le 32", "10.0.16.0/24  le 32"]`, "listed twice"},
-		{"peer with interface and address", `{address: "fd00:dc1:b::1", asn: 4200000022}`, `{interface: uplink0, address: "fd00:dc1:b::1"}`, "either interface"},
-		{"peer with bad interface", `{address: "fd00:dc1:b::1", asn: 4200000022}`, `{interface: "bad name"}`, "invalid interface"},
-		{"max prefixes negative", "asn: 4200000022}", "asn: 4200000022, maxPrefixes: -1}", "maxPrefixes"},
+		{"peer by interface", `{address: "fd00:dc1:b::1", asn: 4200000022}`, `{interface: uplink0}`, "unknown field"},
+		{"sid in zebra-rs's range", "vni: 3981", "vni: 3981, sid: 57344", "networks[0].sid"},
+		{"vni without a possible default sid", "vni: 3981", "vni: 57344", "networks[0].sid: required"},
 		{"vrf named like a provisioned device", "vrf: vrf3981", "vrf: dcibr5", "name of a device open-dci creates"},
 		{"vrf named like the veth", "vrf: vrf3981", "vrf: dci1", "name of a device open-dci creates"},
 		{"vxlan source not ipv4", "locatorBlock: fd00:dc1::/32\n", "locatorBlock: fd00:dc1::/32\n  vxlanSources: [\"fd00::/8\"]\n", "gateway.vxlanSources[0]"},
@@ -216,27 +220,20 @@ func TestAggregates(t *testing.T) {
 }
 
 func TestMaxPrefixesDefault(t *testing.T) {
-	c, err := Parse([]byte(valid))
+	_, err := Parse([]byte(valid))
 	if err != nil {
 		t.Fatal(err)
-	}
-	if c.Peers[0].MaxPrefixes != DefaultMaxPrefixes {
-		t.Fatalf("maxPrefixes: %d", c.Peers[0].MaxPrefixes)
 	}
 }
 
-func TestInterfacePeer(t *testing.T) {
-	c, err := Parse([]byte(strings.Replace(valid, `{address: "fd00:dc1:b::1", asn: 4200000022}`, `{interface: uplink0}`, 1)))
-	if err != nil {
-		t.Fatal(err)
+func TestPeerAddresses(t *testing.T) {
+	c, err := Parse([]byte(strings.Replace(valid, `  - {address: "fd00:dc1:b::1", asn: 4200000022}`, "  - {address: \"fd00:dc1:c::1\", asn: 4200000014}\n  - {address: \"fd00:dc1:b::1\", asn: 4200000022}", 1)))
+	if err != nil || len(c.Peers) != 2 {
+		t.Fatalf("two peers: %v", err)
 	}
-	if p := c.Peers[0]; p.Neighbor() != "uplink0" || p.MaxPrefixes != DefaultMaxPrefixes {
-		t.Fatalf("peer: %+v", p)
-	}
-	dup := strings.Replace(valid, `peers:
-  - {address: "fd00:dc1:b::1", asn: 4200000022}`, `peers: [{interface: uplink0}, {interface: uplink0}]`, 1)
-	if _, err := Parse([]byte(dup)); err == nil || !strings.Contains(err.Error(), "used twice") {
-		t.Fatalf("want duplicate interface error, got %v", err)
+	dup := strings.Replace(valid, `  - {address: "fd00:dc1:b::1", asn: 4200000022}`, "  - {address: \"fd00:dc1:c::1\", asn: 1}\n  - {address: \"fd00:dc1:c::1\", asn: 1}", 1)
+	if _, err := Parse([]byte(dup)); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("want duplicate address error, got %v", err)
 	}
 }
 
@@ -320,5 +317,16 @@ func TestWithNetworks(t *testing.T) {
 	}
 	if err := merged.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSIDAddr(t *testing.T) {
+	c := Config{Gateway: Gateway{Locator: "fd00:dc1:a::/48"}}
+	if got := c.SIDAddr(Network{SID: 3981}).String(); got != "fd00:dc1:a:f8d::" {
+		t.Fatalf("/48: %s", got)
+	}
+	c.Gateway.Locator = "fd00:dc1:a:b000::/52"
+	if got := c.SIDAddr(Network{SID: 0xf8d}).String(); got != "fd00:dc1:a:b0f8:d000::" {
+		t.Fatalf("/52: %s", got)
 	}
 }

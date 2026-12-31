@@ -20,6 +20,7 @@ The user documentation is the website, [mwindower.github.io/open-dci](https://mw
 | [Roadmap](roadmap.md) | phases, and how the configs could be kept in sync |
 | [metal-stack integration proposal](metal-stack-proposal.md) | a gateway role, a network stitch entity, a controller |
 | [Alternatives](alternatives.md) | other products, Cilium, OpenPERouter, Telekom's network-operator and zebra-rs for EVPN ↔ SRv6 stitching |
+| [zebra-rs spike](zebra-rs-spike.md) | the gateways on zebra-rs instead of FRR: results, gaps, what changes (this branch) |
 | [Phase 0](phase0-findings.md), [Phase 0b](phase0b-findings.md) | feasibility findings: EVPN ↔ SRv6, the DCI network design |
 
 The website's build checks its own links; `go test ./tools/doclinks` checks the links of

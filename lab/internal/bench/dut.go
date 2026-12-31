@@ -17,8 +17,8 @@ import (
 	"github.com/vishvananda/netns"
 	"golang.org/x/sys/unix"
 
-	"github.com/mwindower/open-dci/internal/frr"
 	"github.com/mwindower/open-dci/internal/gateway"
+	"github.com/mwindower/open-dci/internal/zebra"
 	"github.com/mwindower/open-dci/lab/internal/node"
 )
 
@@ -100,7 +100,7 @@ func startDUT(o DUTOptions) (*DUT, error) {
 		return nil, fmt.Errorf("move %s into the namespace: %w", o.Dev, err)
 	}
 
-	id := frr.Identity{ASN: 4200000016, RouterID: dutVTEP}
+	id := zebra.Identity{ASN: 4200000016, RouterID: dutVTEP}
 	if err := node.Apply(baseConfig(o), slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
 		return nil, fmt.Errorf("base config: %w", err)
 	}
@@ -217,9 +217,9 @@ func frrRoutes(o DUTOptions) error {
 		remote := route(dciTable, remoteLocator, svi)
 		remote.Gw, remote.Flags = net.ParseIP(exitLL), int(netlink.FLAG_ONLINK)
 		own := route(dciTable, localLocator, index("dci1"))
-		own.Gw = net.ParseIP(frr.VethLL)
+		own.Gw = net.ParseIP(zebra.VethLL)
 		block := route(0, locatorBlock, index("dci0"))
-		block.Gw = net.ParseIP(frr.VethPeerLL)
+		block.Gw = net.ParseIP(zebra.VethPeerLL)
 		routes = append(routes, viaPeer(exitVTEP+"/32"), remote, own, block)
 	} else {
 		routes = append(routes, viaPeer(remoteLocator))

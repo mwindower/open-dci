@@ -1,0 +1,184 @@
+set vrf vrf4011
+set vrf vrf4011 evpn route-target export 59925:4011
+set vrf vrf4011 evpn route-target import 59925:4011
+set vrf vrf4011 ipv4 route-target export 65535:1001
+set vrf vrf4011 ipv4 route-target import 65535:1001
+set vrf vrf4011 ipv6 route-target export 65535:1001
+set vrf vrf4011 ipv6 route-target import 65535:1001
+set interface uplink0
+set interface uplink0 ipv6 router-advertisements send-advertisements true
+set interface uplink1
+set interface uplink1 ipv6 router-advertisements send-advertisements true
+set prefix-set OWN-AGG
+set prefix-set OWN-AGG prefixes 10.0.32.0/24
+set prefix-set OWN-AGG prefixes 10.0.32.0/24 eq 24
+set prefix-set OWN-AGG prefixes 2001:db8:32::/48
+set prefix-set OWN-AGG prefixes 2001:db8:32::/48 eq 48
+set prefix-set T4011
+set prefix-set T4011 prefixes 10.0.16.0/24
+set prefix-set T4011 prefixes 10.0.16.0/24 eq 24
+set prefix-set T4011 prefixes 10.0.32.0/24
+set prefix-set T4011 prefixes 10.0.32.0/24 eq 24
+set prefix-set T4011 prefixes 10.0.48.0/24
+set prefix-set T4011 prefixes 10.0.48.0/24 eq 24
+set prefix-set T4011 prefixes 2001:db8:16::/48
+set prefix-set T4011 prefixes 2001:db8:16::/48 eq 48
+set prefix-set T4011 prefixes 2001:db8:32::/48
+set prefix-set T4011 prefixes 2001:db8:32::/48 eq 48
+set prefix-set T4011 prefixes 2001:db8:48::/48
+set prefix-set T4011 prefixes 2001:db8:48::/48 eq 48
+set as-path-set SELF
+set as-path-set SELF members ^$
+set ext-community-set ANY-RT
+set ext-community-set ANY-RT members rt:.*
+set ext-community-set RT-T4011
+set ext-community-set RT-T4011 members rt:65535:1001
+set ext-community-set SOO
+set ext-community-set SOO members soo:4200000026:11
+set large-community-set MF
+set large-community-set MF members 4200000026:0:3
+set large-community-set MV
+set large-community-set MV members 4200000026:0:2
+set policy FABRIC-OUT
+set policy FABRIC-OUT entry 4
+set policy FABRIC-OUT entry 4 match large-community MF
+set policy FABRIC-OUT entry 4 action deny
+set policy FABRIC-OUT entry 5
+set policy FABRIC-OUT entry 5 match as-path SELF
+set policy FABRIC-OUT entry 5 match ext-community ANY-RT
+set policy FABRIC-OUT entry 5 action deny
+set policy FABRIC-OUT entry 10
+set policy FABRIC-OUT entry 10 match as-path SELF
+set policy FABRIC-OUT entry 10 action permit
+set policy FABRIC-OUT entry 20
+set policy FABRIC-OUT entry 20 match ext-community ANY-RT
+set policy FABRIC-OUT entry 20 set ext-community
+set policy FABRIC-OUT entry 20 set ext-community additive
+set policy FABRIC-OUT entry 20 set ext-community name SOO
+set policy FABRIC-OUT entry 20 set large-community
+set policy FABRIC-OUT entry 20 set large-community delete
+set policy FABRIC-OUT entry 20 set large-community name MV
+set policy FABRIC-OUT entry 20 action permit
+set policy FIN
+set policy FIN entry 5
+set policy FIN entry 5 match ext-community SOO
+set policy FIN entry 5 action deny
+set policy FIN entry 10
+set policy FIN entry 10 match ext-community ANY-RT
+set policy FIN entry 10 set large-community
+set policy FIN entry 10 set large-community additive
+set policy FIN entry 10 set large-community name MF
+set policy FIN entry 10 action permit
+set policy FIN entry 20
+set policy FIN entry 20 action permit
+set policy VPN-IN
+set policy VPN-IN entry 10
+set policy VPN-IN entry 10 match ext-community RT-T4011
+set policy VPN-IN entry 10 match prefix-set T4011
+set policy VPN-IN entry 10 set large-community
+set policy VPN-IN entry 10 set large-community additive
+set policy VPN-IN entry 10 set large-community name MV
+set policy VPN-IN entry 10 action permit
+set policy VPN-OUT
+set policy VPN-OUT entry 4
+set policy VPN-OUT entry 4 match large-community MV
+set policy VPN-OUT entry 4 action deny
+set policy VPN-OUT entry 5
+set policy VPN-OUT entry 5 match ext-community SOO
+set policy VPN-OUT entry 5 action deny
+set policy VPN-OUT entry 10
+set policy VPN-OUT entry 10 match ext-community RT-T4011
+set policy VPN-OUT entry 10 match prefix-set OWN-AGG
+set policy VPN-OUT entry 10 set large-community
+set policy VPN-OUT entry 10 set large-community delete
+set policy VPN-OUT entry 10 set large-community name MF
+set policy VPN-OUT entry 10 action permit
+set router bgp bfd enabled true
+set router bgp global
+set router bgp global as 4200000026
+set router bgp global router-id 10.0.1.16
+set router bgp interface-neighbor uplink0
+set router bgp interface-neighbor uplink0 neighbor-group FABRIC
+set router bgp interface-neighbor uplink0 remote-as external
+set router bgp interface-neighbor uplink0 timers hold-time 9
+set router bgp interface-neighbor uplink1
+set router bgp interface-neighbor uplink1 neighbor-group FABRIC
+set router bgp interface-neighbor uplink1 remote-as external
+set router bgp interface-neighbor uplink1 timers hold-time 9
+set router bgp neighbor 10.0.1.14
+set router bgp neighbor 10.0.1.14 afi-safi ipv4
+set router bgp neighbor 10.0.1.14 afi-safi ipv4 enabled false
+set router bgp neighbor 10.0.1.14 afi-safi vpnv4
+set router bgp neighbor 10.0.1.14 afi-safi vpnv4 enabled true
+set router bgp neighbor 10.0.1.14 afi-safi vpnv4 policy in VPN-IN
+set router bgp neighbor 10.0.1.14 afi-safi vpnv4 policy out VPN-OUT
+set router bgp neighbor 10.0.1.14 afi-safi vpnv6
+set router bgp neighbor 10.0.1.14 afi-safi vpnv6 enabled true
+set router bgp neighbor 10.0.1.14 afi-safi vpnv6 policy in VPN-IN
+set router bgp neighbor 10.0.1.14 afi-safi vpnv6 policy out VPN-OUT
+set router bgp neighbor 10.0.1.14 bfd enabled false
+set router bgp neighbor 10.0.1.14 ebgp-multihop 8
+set router bgp neighbor 10.0.1.14 enabled true
+set router bgp neighbor 10.0.1.14 remote-as 4200000024
+set router bgp neighbor 10.0.1.14 update-source 10.0.1.16
+set router bgp neighbor 10.0.1.18
+set router bgp neighbor 10.0.1.18 afi-safi ipv4
+set router bgp neighbor 10.0.1.18 afi-safi ipv4 enabled false
+set router bgp neighbor 10.0.1.18 afi-safi vpnv4
+set router bgp neighbor 10.0.1.18 afi-safi vpnv4 enabled true
+set router bgp neighbor 10.0.1.18 afi-safi vpnv4 policy in VPN-IN
+set router bgp neighbor 10.0.1.18 afi-safi vpnv4 policy out VPN-OUT
+set router bgp neighbor 10.0.1.18 afi-safi vpnv6
+set router bgp neighbor 10.0.1.18 afi-safi vpnv6 enabled true
+set router bgp neighbor 10.0.1.18 afi-safi vpnv6 policy in VPN-IN
+set router bgp neighbor 10.0.1.18 afi-safi vpnv6 policy out VPN-OUT
+set router bgp neighbor 10.0.1.18 bfd enabled false
+set router bgp neighbor 10.0.1.18 ebgp-multihop 8
+set router bgp neighbor 10.0.1.18 enabled true
+set router bgp neighbor 10.0.1.18 remote-as 4200000028
+set router bgp neighbor 10.0.1.18 update-source 10.0.1.16
+set router bgp neighbor-group FABRIC
+set router bgp neighbor-group FABRIC afi-safi evpn
+set router bgp neighbor-group FABRIC afi-safi evpn enabled true
+set router bgp neighbor-group FABRIC afi-safi ipv4
+set router bgp neighbor-group FABRIC afi-safi ipv4 enabled true
+set router bgp neighbor-group FABRIC afi-safi ipv6
+set router bgp neighbor-group FABRIC afi-safi ipv6 enabled true
+set router bgp neighbor-group FABRIC policy in FIN
+set router bgp neighbor-group FABRIC policy out FABRIC-OUT
+set router bgp segment-routing srv6 locator DCI
+set router bgp timer adv-interval ebgp 0
+set router bgp vrf vrf4011
+set router bgp vrf vrf4011 afi-safi ipv4
+set router bgp vrf vrf4011 afi-safi ipv4 network 10.0.32.0/24
+set router bgp vrf vrf4011 afi-safi ipv6
+set router bgp vrf vrf4011 afi-safi ipv6 network 2001:db8:32::/48
+set router bgp vrf vrf4011 encapsulation srv6
+set router bgp vrf vrf4011 evpn advertise-ipv4 true
+set router bgp vrf vrf4011 evpn advertise-ipv6 true
+set router bgp vrf vrf4011 evpn l3vni 4011
+set router bgp vrf vrf4011 evpn router-mac 02:00:00:40:11:01
+set router bgp vrf vrf4011 gateway-pe true
+set router bgp vrf vrf4011 rd 10.0.1.16:4011
+set router bgp vrf vrf4011 segment-routing srv6 function 4011
+set router bgp afi-safi evpn
+set router bgp afi-safi evpn advertise-all-vni true
+set router bgp afi-safi evpn encapsulation vxlan
+set router bgp afi-safi evpn kernel-route-exchange true
+set router bgp afi-safi evpn vtep-source 10.0.1.16
+set router bgp afi-safi ipv4
+set router bgp afi-safi ipv4 bestpath as-path multipath-relax true
+set router bgp afi-safi ipv4 maximum-paths 8
+set router bgp afi-safi ipv4 network 10.0.1.16/32
+set router bgp afi-safi ipv6
+set router bgp afi-safi ipv6 bestpath as-path multipath-relax true
+set router bgp afi-safi ipv6 maximum-paths 8
+set router bgp afi-safi ipv6 network fd00:dc1:b::/48
+set router bgp afi-safi ipv6 network fd00:dc1:ff::b1/128
+set router static vrf vrf4011
+set router static vrf vrf4011 ipv4 route 10.0.32.0/24
+set router static vrf vrf4011 ipv4 route 10.0.32.0/24 nexthop blackhole
+set router static vrf vrf4011 ipv6 route 2001:db8:32::/48
+set router static vrf vrf4011 ipv6 route 2001:db8:32::/48 nexthop blackhole
+set segment-routing locator DCI
+set segment-routing locator DCI prefix fd00:dc1:b::/48

@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -32,14 +31,13 @@ type LocalRoute struct {
 	Aggregate bool `json:",omitempty"`
 	// Exported: in the VPN under the network's RD
 	Exported bool
-	// Installed: zebra installed a route for the prefix in the kernel
-	Installed  bool
-	NoBestPath bool `json:",omitempty"`
+	// Installed: the VRF's kernel table has a route for the prefix
+	Installed bool
 }
 
 type RemoteRoute struct {
 	Prefix string
-	// SIDs the kernel route encapsulates to (from zebra)
+	// SIDs the kernel route encapsulates to
 	SIDs   []string
 	ASPath string
 	// Paths: VPN paths to the prefix (via both exits, from both gateways of
@@ -57,46 +55,6 @@ type EVPNRoute struct {
 	ASPath     string `json:",omitempty"`
 	RTs        []string
 	Paths      int
-	// NoBestPath: received, but no path is valid and selected
-	NoBestPath bool `json:",omitempty"`
-}
-
-// vrfTable is a VRF's BGP table: prefix → paths.
-type vrfTable map[string][]vrfPath
-
-// zebraRoute is an entry of zebra's RIB ("show ip route vrf X json").
-type zebraRoute struct {
-	Protocol  string `json:"protocol"`
-	Installed bool   `json:"installed"`
-	Nexthops  []struct {
-		Seg6 struct {
-			Segs string `json:"segs"`
-		} `json:"seg6"`
-	} `json:"nexthops"`
-}
-
-// evpnPath is a path of a type-5 route in the global EVPN table.
-type evpnPath struct {
-	Valid     bool   `json:"valid"`
-	Best      bool   `json:"bestpath"`
-	IP        string `json:"ip"`
-	IPLen     int    `json:"ipLen"`
-	ASPath    string `json:"path"`
-	ExtCommty struct {
-		String string `json:"string"`
-	} `json:"extendedCommunity"`
-	Nexthops []struct {
-		IP string `json:"ip"`
-	} `json:"nexthops"`
-}
-
-// evpnTable is the global EVPN table of type-5 routes: RD → prefix → paths.
-type evpnTable map[string]map[string][][]evpnPath
-
-// l3vniInfo is what bgpd knows about a VRF's L3VNI.
-type l3vniInfo struct {
-	RD        string   `json:"rd"`
-	ImportRTs []string `json:"import-rts"`
 }
 
 // SelectNetworks returns the networks a status --routes argument names:
@@ -116,192 +74,98 @@ func SelectNetworks(c *config.Config, sel string) ([]config.Network, error) {
 	return nil, fmt.Errorf("no network with VRF or VNI %q", sel)
 }
 
-// routes collects a network's routes from FRR. bgp holds the VRF's BGP
-// tables per address family ("ipv4", "ipv6"), evpn the global type-5 table.
-func (g *Gateway) routes(n config.Network, rd string, bgp map[string]vrfTable, evpn evpnTable) *Routes {
-	exported := map[string]bool{}
-	zebra := map[string][]zebraRoute{}
-	for _, af := range []string{"ipv4", "ipv6"} {
-		var vpn struct {
-			Routes struct {
-				RDs map[string]vrfTable `json:"routeDistinguishers"`
-			} `json:"routes"`
-		}
-		if g.FRR.ShowJSON(fmt.Sprintf("show bgp %s vpn rd %s", af, rd), &vpn) == nil {
-			for p := range vpn.Routes.RDs[rd] {
-				exported[p] = true
-			}
-		}
-		cmd := "show ip route vrf " + n.VRF
-		if af == "ipv6" {
-			cmd = "show ipv6 route vrf " + n.VRF
-		}
-		var z map[string][]zebraRoute
-		if g.FRR.ShowJSON(cmd, &z) == nil {
-			for p, r := range z {
-				zebra[p] = r
-			}
-		}
-	}
-	var info l3vniInfo
-	_ = g.FRR.ShowJSON("show bgp vrf "+n.VRF+" vni", &info)
-	if info.RD == "" {
-		info.RD = "-" // matches no RD: nothing counts as advertised
-	}
-
-	v4, v6 := n.AggregatePrefixes()
+// networkRoutes sorts a network's routes. bgp holds the VRF's BGP tables of both
+// address families, installed the prefixes in its kernel table with their SIDs,
+// evpn the whole EVPN table.
+func networkRoutes(n config.Network, asn uint32, bgp []vrfRoute, installed map[string][]string, evpn []evpnRoute) *Routes {
 	aggregates := map[string]bool{}
+	v4, v6 := n.AggregatePrefixes()
 	for _, p := range append(v4, v6...) {
 		aggregates[p.String()] = true
 	}
-
-	r := &Routes{}
-	for _, af := range []string{"ipv4", "ipv6"} {
-		l, rem := splitRoutes(bgp[af], aggregates, exported, zebra)
-		r.Local, r.Remote = append(r.Local, l...), append(r.Remote, rem...)
+	byPrefix := map[string][]vrfRoute{}
+	for _, r := range bgp {
+		byPrefix[r.Prefix] = append(byPrefix[r.Prefix], r)
 	}
-	r.EVPN = evpnRoutes(evpn, info, n.VNI)
+	r := &Routes{}
+	for prefix, paths := range byPrefix {
+		// the path in use: a best one, local before remote (see tallyRoutes)
+		i := slices.IndexFunc(paths, func(p vrfRoute) bool { return p.Best && !p.remote(asn) })
+		if i < 0 {
+			i = slices.IndexFunc(paths, func(p vrfRoute) bool { return p.Best })
+		}
+		p := paths[max(i, 0)]
+		sids, ok := installed[prefix]
+		if p.remote(asn) {
+			r.Remote = append(r.Remote, RemoteRoute{Prefix: prefix, SIDs: sids, ASPath: asPlain(p.ASPath), Paths: len(paths), Installed: ok})
+			continue
+		}
+		own := p.Weight == ownWeight
+		lr := LocalRoute{Prefix: prefix, Aggregate: own && aggregates[prefix], Exported: exported(n, prefix), ASPath: asPlain(p.ASPath), Installed: ok}
+		if !own {
+			lr.NextHop = p.NextHop
+		}
+		r.Local = append(r.Local, lr)
+	}
+	r.EVPN = evpnRoutes(evpn, n.VNI)
 	sortRoutes(r)
 	return r
 }
 
-// splitRoutes sorts a VRF table's prefixes into local and remote ones, by
-// their best path (see tallyRoutes). Prefixes without a best path count as
-// local: their origin is unknown, and they are what needs attention.
-func splitRoutes(t vrfTable, aggregates, exported map[string]bool, zebra map[string][]zebraRoute) (local []LocalRoute, remote []RemoteRoute) {
-	for prefix, paths := range t {
-		installed, sids := false, []string{}
-		for _, z := range zebra[prefix] {
-			if !z.Installed {
-				continue
-			}
-			installed = true
-			for _, nh := range z.Nexthops {
-				if s := nh.Seg6.Segs; s != "" && !slices.Contains(sids, s) {
-					sids = append(sids, s)
-				}
-			}
-		}
-		i := slices.IndexFunc(paths, func(p vrfPath) bool { return p.Best })
-		if i >= 0 && paths[i].NHVrfName != "" {
-			remote = append(remote, RemoteRoute{Prefix: prefix, SIDs: sids, ASPath: paths[i].ASPath, Paths: len(paths), Installed: installed})
-			continue
-		}
-		lr := LocalRoute{Prefix: prefix, Aggregate: aggregates[prefix], Exported: exported[prefix], Installed: installed, NoBestPath: i < 0}
-		if i >= 0 {
-			lr.ASPath = paths[i].ASPath
-			if len(paths[i].Nexthops) > 0 {
-				lr.NextHop = vtep(paths[i].Nexthops[0].IP)
-			}
-		}
-		local = append(local, lr)
-	}
-	return local, remote
-}
-
-// vtep returns a local route's next hop as printed: IPv6 routes from EVPN
-// carry the VTEP as IPv4-mapped address, the gateway's own routes none.
-func vtep(ip string) string {
-	a, err := netip.ParseAddr(ip)
-	switch {
-	case err != nil:
-		return ip
-	case a.IsUnspecified():
-		return ""
-	}
-	return a.Unmap().String()
-}
-
-// evpnRoutes picks the type-5 routes of an L3VNI from the global EVPN table:
-// those under its RD (advertised by this gateway) and those received with
-// one of its import RTs. Auto-derived RTs carry the originator's ASN, and
-// FRR imports them by the VNI alone; so does this.
-func evpnRoutes(t evpnTable, info l3vniInfo, vni uint32) []EVPNRoute {
-	imports := map[string]bool{}
-	for _, rt := range info.ImportRTs {
-		imports[strings.TrimPrefix(rt, "RT:")] = true
-	}
-	matches := func(rts []string) bool {
-		for _, rt := range rts {
-			_, local, _ := strings.Cut(rt, ":")
-			if imports[rt] || local == strconv.FormatUint(uint64(vni), 10) {
-				return true
-			}
-		}
+// exported: the outbound policy lets a local prefix into the VPN. zebra-rs's
+// VPN table also holds what the policy keeps from the peers.
+func exported(n config.Network, prefix string) bool {
+	p, err := netip.ParsePrefix(prefix)
+	if err != nil {
 		return false
 	}
-	var out []EVPNRoute
-	for rd, prefixes := range t {
-		for _, paths := range prefixes {
-			var all []evpnPath
-			for _, ps := range paths {
-				all = append(all, ps...)
-			}
-			if len(all) == 0 {
-				continue
-			}
-			p := all[0]
-			best := false
-			for _, q := range all {
-				if q.Best && q.Valid {
-					p, best = q, true
-					break
-				}
-			}
-			e := EVPNRoute{Advertised: rd == info.RD, RD: rd, Prefix: fmt.Sprintf("%s/%d", p.IP, p.IPLen), ASPath: p.ASPath, Paths: len(all), NoBestPath: !best}
-			for _, c := range strings.Fields(p.ExtCommty.String) {
-				if rt, ok := strings.CutPrefix(c, "RT:"); ok {
-					e.RTs = append(e.RTs, rt)
-				}
-			}
-			if !e.Advertised && !matches(e.RTs) {
-				continue
-			}
-			if len(p.Nexthops) > 0 {
-				e.NextHop = p.Nexthops[0].IP
-			}
-			out = append(out, e)
+	if p.Bits() == 0 && n.DefaultRoute == config.DefaultExport {
+		return true
+	}
+	v4, v6 := n.PrefixRules()
+	return slices.ContainsFunc(append(v4, v6...), func(r config.PrefixRule) bool { return r.Matches(p) })
+}
+
+// asPlain rewrites an AS path from zebra-rs's asdot notation (64086.59928).
+func asPlain(path string) string {
+	f := strings.Fields(path)
+	for i, as := range f {
+		hi, lo, ok := strings.Cut(as, ".")
+		h, err1 := strconv.ParseUint(hi, 10, 16)
+		l, err2 := strconv.ParseUint(lo, 10, 16)
+		if ok && err1 == nil && err2 == nil {
+			f[i] = strconv.FormatUint(h<<16|l, 10)
 		}
 	}
-	return out
+	return strings.Join(f, " ")
 }
 
-// fetchEVPN reads the global table of type-5 routes. Its JSON has RD blocks
-// (an "rd" field next to the prefixes) and counters at the top level.
-func (g *Gateway) fetchEVPN() evpnTable {
-	out, err := g.FRR.Show("show bgp l2vpn evpn route type prefix json")
-	if err != nil {
-		return nil
-	}
-	t, _ := decodeEVPN([]byte(out))
-	return t
-}
-
-func decodeEVPN(data []byte) (evpnTable, error) {
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(data, &top); err != nil {
-		return nil, err
-	}
-	t := evpnTable{}
-	for rd, raw := range top {
-		var block map[string]json.RawMessage
-		if json.Unmarshal(raw, &block) != nil { // a counter
+// evpnRoutes picks the type-5 routes of an L3VNI from the EVPN table, by the
+// VNI in their route targets.
+func evpnRoutes(t []evpnRoute, vni uint32) []EVPNRoute {
+	type key struct{ rd, prefix string }
+	index := map[key]int{}
+	var out []EVPNRoute
+	for _, r := range t {
+		p, ok := r.ipPrefix()
+		rts := r.rts()
+		if !ok || !slices.ContainsFunc(rts, func(rt string) bool { v, ok := rtVNI(rt); return ok && v == vni }) {
 			continue
 		}
-		for prefix, raw := range block {
-			var r struct {
-				Paths [][]evpnPath `json:"paths"`
-			}
-			if prefix == "rd" || json.Unmarshal(raw, &r) != nil {
-				continue
-			}
-			if t[rd] == nil {
-				t[rd] = map[string][][]evpnPath{}
-			}
-			t[rd][prefix] = r.Paths
+		k := key{r.RD, p.String()}
+		i, seen := index[k]
+		if !seen {
+			i = len(out)
+			index[k] = i
+			out = append(out, EVPNRoute{})
 		}
+		paths := out[i].Paths + 1
+		if !seen || r.Best {
+			out[i] = EVPNRoute{Advertised: r.Weight == ownWeight, RD: r.RD, Prefix: p.String(), NextHop: r.NextHop, ASPath: asPlain(r.ASPath), RTs: rts}
+		}
+		out[i].Paths = paths
 	}
-	return t, nil
+	return out
 }
 
 func sortRoutes(r *Routes) {

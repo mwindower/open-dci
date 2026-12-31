@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net"
@@ -23,7 +24,7 @@ const VXLANPort = 4789
 const L3VNIBridgePrefix = "dcibr"
 
 // L3VNI is a tenant VRF provisioned as an EVPN L3VNI in the classic layout
-// FRR's zebra understands without VLANs: VRF <- bridge (acts as the SVI) <-
+// that needs no VLANs: VRF <- bridge (acts as the SVI) <-
 // VXLAN device.
 type L3VNI struct {
 	VRF           string
@@ -32,6 +33,9 @@ type L3VNI struct {
 	Bridge, Vxlan string
 	VTEP          net.IP
 	MTU           int
+	// MAC is the bridge's address, which the gateway announces as EVPN
+	// router MAC: the fabric's leaves address routed packets to it.
+	MAC net.HardwareAddr
 }
 
 // EnsureL3VNI creates the L3VNI's devices or brings them back to the desired
@@ -49,6 +53,11 @@ func EnsureL3VNI(v L3VNI) error {
 	br, err := ensureOwned(&netlink.Bridge{LinkAttrs: netlink.LinkAttrs{Name: v.Bridge}}, 0, nil)
 	if err != nil {
 		return err
+	}
+	if len(v.MAC) > 0 && !bytes.Equal(br.Attrs().HardwareAddr, v.MAC) {
+		if err := netlink.LinkSetHardwareAddr(br, v.MAC); err != nil {
+			return fmt.Errorf("%s: address %s: %w", v.Bridge, v.MAC, err)
+		}
 	}
 	if err := EnsureMaster(br, vrf.Attrs().Name); err != nil {
 		return err
@@ -117,8 +126,8 @@ func ensureOwned(l netlink.Link, mtu int, check func(netlink.Link) error) (netli
 }
 
 // RemoveL3VNIs deletes the devices open-dci provisioned that are not in keep
-// (device names). It returns the deleted VRFs, whose FRR VRF can be removed
-// afterwards. VXLAN devices go first, VRFs last.
+// (device names). It returns the deleted VRFs, if any are left:
+// zebra-rs deletes a VRF device itself when the VRF leaves its configuration. VXLAN devices go first, VRFs last.
 func RemoveL3VNIs(keep map[string]bool) (vrfs []string, err error) {
 	links, err := netlink.LinkList()
 	if err != nil {

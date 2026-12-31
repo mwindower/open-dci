@@ -72,7 +72,7 @@ func Apply(s *Spec, log *slog.Logger) error {
 // L3VNI a vxlan port (VLAN as PVID) plus an SVI in the VRF.
 func applyBridge(s *Spec, log *slog.Logger) error {
 	if s.Bridge == nil {
-		return nil
+		return applyPlainBridges(s, log)
 	}
 	yes, none := true, uint16(0)
 	br := &netlink.Bridge{
@@ -116,6 +116,43 @@ func applyBridge(s *Spec, log *slog.Logger) error {
 			return err
 		}
 		log.Info("vni", "vni", v.VNI, "vlan", v.VLAN, "vrf", v.VRF, "mtu", v.MTU)
+	}
+	return nil
+}
+
+// applyPlainBridges builds one bridge per L3VNI, in the VRF: zebra-rs doesn't
+// handle VNIs on a VLAN-aware bridge.
+func applyPlainBridges(s *Spec, log *slog.Logger) error {
+	for _, v := range s.VNIs {
+		br := &netlink.Bridge{LinkAttrs: netlink.LinkAttrs{Name: v.BridgeName()}}
+		if err := kernel.EnsureLink(br, 0); err != nil {
+			return fmt.Errorf("%s: %w", v.BridgeName(), err)
+		}
+		if mac, err := net.ParseMAC(v.MAC); err == nil {
+			if err := netlink.LinkSetHardwareAddr(br, mac); err != nil {
+				return fmt.Errorf("%s: %w", v.BridgeName(), err)
+			}
+		}
+		if err := kernel.EnsureMaster(br, v.VRF); err != nil {
+			return err
+		}
+		vx := &netlink.Vxlan{
+			LinkAttrs: netlink.LinkAttrs{Name: v.VxlanName(), MasterIndex: br.Index},
+			VxlanId:   int(v.VNI),
+			SrcAddr:   net.ParseIP(v.Local),
+			Port:      4789,
+			Learning:  false,
+		}
+		if err := kernel.EnsureLink(vx, v.MTU); err != nil {
+			return fmt.Errorf("%s: %w", v.VxlanName(), err)
+		}
+		if err := kernel.SetMTU(br, v.MTU); err != nil {
+			return err
+		}
+		if err := kernel.EnsureAddrs(br, v.SVIAddresses...); err != nil {
+			return err
+		}
+		log.Info("vni", "vni", v.VNI, "bridge", v.BridgeName(), "vrf", v.VRF, "mtu", v.MTU)
 	}
 	return nil
 }

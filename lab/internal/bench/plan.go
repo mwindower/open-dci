@@ -89,7 +89,7 @@ func gatewayConfig(mode Mode, tenants int, uplink string) (*config.Config, error
 	if mode == ModeDCI {
 		fmt.Fprintf(&b, "transport: {vrf: %s}\n", dciVRF)
 	}
-	fmt.Fprintf(&b, "peers: [{interface: %s}]\nnetworks:\n", uplink)
+	fmt.Fprintf(&b, "peers: [{address: \"fd00:dc1:ff::e1\", asn: 4200000014}]\nnetworks:\n")
 	for i := range tenants {
 		fmt.Fprintf(&b, "  - {vrf: %s, vni: %d, routeTarget: \"65535:%d\", aggregates: [%s, %s]}\n",
 			vrfName(i), tenantVNI(i), tenantVNI(i), localNet, remoteNet)

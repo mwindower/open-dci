@@ -1,0 +1,293 @@
+set vrf vrf3981
+set vrf vrf3981 evpn route-target export 59920:3981
+set vrf vrf3981 evpn route-target import 59920:3981
+set vrf vrf3981 evpn route-target import 59915:3981
+set vrf vrf3981 ipv4 route-target export 65535:1001
+set vrf vrf3981 ipv4 route-target import 65535:1001
+set vrf vrf3981 ipv6 route-target export 65535:1001
+set vrf vrf3981 ipv6 route-target import 65535:1001
+set vrf vrf3982
+set vrf vrf3982 evpn route-target export 59920:3982
+set vrf vrf3982 evpn route-target import 59920:3982
+set vrf vrf3982 evpn route-target import 59915:3982
+set vrf vrf3982 ipv4 route-target export 65535:26782482
+set vrf vrf3982 ipv4 route-target import 65535:26782482
+set vrf vrf3982 ipv6 route-target export 65535:26782482
+set vrf vrf3982 ipv6 route-target import 65535:26782482
+set vrf vrf104100
+set vrf vrf104100 evpn route-target export 59920:104100
+set vrf vrf104100 evpn route-target import 59918:104100
+set vrf vrf104100 evpn route-target import 59920:104100
+set vrf vrf104100 evpn route-target import 59922:104100
+set interface uplink0
+set interface uplink0 ipv6 router-advertisements send-advertisements true
+set interface uplink1
+set interface uplink1 ipv6 router-advertisements send-advertisements true
+set prefix-set DCI-DEFAULT
+set prefix-set DCI-DEFAULT prefixes 0.0.0.0/0
+set prefix-set DCI-DEFAULT prefixes 0.0.0.0/0 eq 0
+set prefix-set DCI-DEFAULT prefixes ::/0
+set prefix-set DCI-DEFAULT prefixes ::/0 eq 0
+set prefix-set DCI-vrf3981
+set prefix-set DCI-vrf3981 prefixes 10.0.16.0/24
+set prefix-set DCI-vrf3981 prefixes 10.0.16.0/24 eq 24
+set prefix-set DCI-vrf3981 prefixes 10.0.32.0/24
+set prefix-set DCI-vrf3981 prefixes 10.0.32.0/24 eq 24
+set prefix-set DCI-vrf3981 prefixes 10.0.48.0/24
+set prefix-set DCI-vrf3981 prefixes 10.0.48.0/24 eq 24
+set prefix-set DCI-vrf3981 prefixes 2001:db8:16::/48
+set prefix-set DCI-vrf3981 prefixes 2001:db8:16::/48 eq 48
+set prefix-set DCI-vrf3981 prefixes 2001:db8:32::/48
+set prefix-set DCI-vrf3981 prefixes 2001:db8:32::/48 eq 48
+set prefix-set DCI-vrf3981 prefixes 2001:db8:48::/48
+set prefix-set DCI-vrf3981 prefixes 2001:db8:48::/48 eq 48
+set prefix-set DCI-vrf3982
+set prefix-set DCI-vrf3982 prefixes 10.0.17.0/24
+set prefix-set DCI-vrf3982 prefixes 10.0.17.0/24 eq 24
+set prefix-set DCI-vrf3982 prefixes 10.0.33.0/24
+set prefix-set DCI-vrf3982 prefixes 10.0.33.0/24 eq 24
+set prefix-set DCI-vrf3982 prefixes 10.0.49.0/24
+set prefix-set DCI-vrf3982 prefixes 10.0.49.0/24 eq 24
+set prefix-set DCI-vrf3982 prefixes 2001:db8:17::/48
+set prefix-set DCI-vrf3982 prefixes 2001:db8:17::/48 eq 48
+set prefix-set DCI-vrf3982 prefixes 2001:db8:33::/48
+set prefix-set DCI-vrf3982 prefixes 2001:db8:33::/48 eq 48
+set prefix-set DCI-vrf3982 prefixes 2001:db8:49::/48
+set prefix-set DCI-vrf3982 prefixes 2001:db8:49::/48 eq 48
+set as-path-set DCI-SELF
+set as-path-set DCI-SELF members ^$
+set as-path-set SELF
+set as-path-set SELF members ^$
+set ext-community-set DCI-ANY-RT
+set ext-community-set DCI-ANY-RT members rt:.*
+set ext-community-set DCI-SOO
+set ext-community-set DCI-SOO members soo:4200000016:10
+set ext-community-set DCI-TRANSPORT
+set ext-community-set DCI-TRANSPORT members rt:59920:104100
+set ext-community-set DCI-vrf3981
+set ext-community-set DCI-vrf3981 members rt:65535:1001
+set ext-community-set DCI-vrf3982
+set ext-community-set DCI-vrf3982 members rt:65535:26782482
+set large-community-set DCI-FROM-FABRIC
+set large-community-set DCI-FROM-FABRIC members 4200000016:0:3
+set large-community-set DCI-FROM-VPN
+set large-community-set DCI-FROM-VPN members 4200000016:0:2
+set policy DCI-FABRIC-IN
+set policy DCI-FABRIC-IN entry 10
+set policy DCI-FABRIC-IN entry 10 match ext-community DCI-SOO
+set policy DCI-FABRIC-IN entry 10 action deny
+set policy DCI-FABRIC-IN entry 20
+set policy DCI-FABRIC-IN entry 20 match ext-community DCI-ANY-RT
+set policy DCI-FABRIC-IN entry 20 set large-community
+set policy DCI-FABRIC-IN entry 20 set large-community additive
+set policy DCI-FABRIC-IN entry 20 set large-community name DCI-FROM-FABRIC
+set policy DCI-FABRIC-IN entry 20 action permit
+set policy DCI-FABRIC-IN entry 30
+set policy DCI-FABRIC-IN entry 30 action permit
+set policy DCI-FABRIC-OUT
+set policy DCI-FABRIC-OUT entry 10
+set policy DCI-FABRIC-OUT entry 10 match as-path DCI-SELF
+set policy DCI-FABRIC-OUT entry 10 match ext-community DCI-TRANSPORT
+set policy DCI-FABRIC-OUT entry 10 action permit
+set policy DCI-FABRIC-OUT entry 20
+set policy DCI-FABRIC-OUT entry 20 match large-community DCI-FROM-FABRIC
+set policy DCI-FABRIC-OUT entry 20 action deny
+set policy DCI-FABRIC-OUT entry 30
+set policy DCI-FABRIC-OUT entry 30 match as-path DCI-SELF
+set policy DCI-FABRIC-OUT entry 30 match ext-community DCI-ANY-RT
+set policy DCI-FABRIC-OUT entry 30 action deny
+set policy DCI-FABRIC-OUT entry 40
+set policy DCI-FABRIC-OUT entry 40 match as-path DCI-SELF
+set policy DCI-FABRIC-OUT entry 40 action permit
+set policy DCI-FABRIC-OUT entry 50
+set policy DCI-FABRIC-OUT entry 50 match ext-community DCI-ANY-RT
+set policy DCI-FABRIC-OUT entry 50 set ext-community
+set policy DCI-FABRIC-OUT entry 50 set ext-community additive
+set policy DCI-FABRIC-OUT entry 50 set ext-community name DCI-SOO
+set policy DCI-FABRIC-OUT entry 50 set large-community
+set policy DCI-FABRIC-OUT entry 50 set large-community delete
+set policy DCI-FABRIC-OUT entry 50 set large-community name DCI-FROM-VPN
+set policy DCI-FABRIC-OUT entry 50 action permit
+set policy DCI-VPN-IN
+set policy DCI-VPN-IN entry 10
+set policy DCI-VPN-IN entry 10 match ext-community DCI-SOO
+set policy DCI-VPN-IN entry 10 action deny
+set policy DCI-VPN-IN entry 745106675
+set policy DCI-VPN-IN entry 745106675 match ext-community DCI-vrf3982
+set policy DCI-VPN-IN entry 745106675 match prefix-set DCI-vrf3982
+set policy DCI-VPN-IN entry 745106675 set large-community
+set policy DCI-VPN-IN entry 745106675 set large-community additive
+set policy DCI-VPN-IN entry 745106675 set large-community name DCI-FROM-VPN
+set policy DCI-VPN-IN entry 745106675 action permit
+set policy DCI-VPN-IN entry 761884294
+set policy DCI-VPN-IN entry 761884294 match ext-community DCI-vrf3981
+set policy DCI-VPN-IN entry 761884294 match prefix-set DCI-vrf3981
+set policy DCI-VPN-IN entry 761884294 set large-community
+set policy DCI-VPN-IN entry 761884294 set large-community additive
+set policy DCI-VPN-IN entry 761884294 set large-community name DCI-FROM-VPN
+set policy DCI-VPN-IN entry 761884294 action permit
+set policy DCI-VPN-IN entry 3908044751
+set policy DCI-VPN-IN entry 3908044751 match ext-community DCI-vrf3981
+set policy DCI-VPN-IN entry 3908044751 match prefix-set DCI-DEFAULT
+set policy DCI-VPN-IN entry 3908044751 set large-community
+set policy DCI-VPN-IN entry 3908044751 set large-community additive
+set policy DCI-VPN-IN entry 3908044751 set large-community name DCI-FROM-VPN
+set policy DCI-VPN-IN entry 3908044751 set local-preference
+set policy DCI-VPN-IN entry 3908044751 set local-preference set 50
+set policy DCI-VPN-IN entry 3908044751 action permit
+set policy DCI-VPN-OUT
+set policy DCI-VPN-OUT entry 10
+set policy DCI-VPN-OUT entry 10 match ext-community DCI-SOO
+set policy DCI-VPN-OUT entry 10 action deny
+set policy DCI-VPN-OUT entry 20
+set policy DCI-VPN-OUT entry 20 match large-community DCI-FROM-VPN
+set policy DCI-VPN-OUT entry 20 action deny
+set policy DCI-VPN-OUT entry 745106675
+set policy DCI-VPN-OUT entry 745106675 match ext-community DCI-vrf3982
+set policy DCI-VPN-OUT entry 745106675 match prefix-set DCI-vrf3982
+set policy DCI-VPN-OUT entry 745106675 set large-community
+set policy DCI-VPN-OUT entry 745106675 set large-community delete
+set policy DCI-VPN-OUT entry 745106675 set large-community name DCI-FROM-FABRIC
+set policy DCI-VPN-OUT entry 745106675 action permit
+set policy DCI-VPN-OUT entry 761884294
+set policy DCI-VPN-OUT entry 761884294 match ext-community DCI-vrf3981
+set policy DCI-VPN-OUT entry 761884294 match prefix-set DCI-vrf3981
+set policy DCI-VPN-OUT entry 761884294 set large-community
+set policy DCI-VPN-OUT entry 761884294 set large-community delete
+set policy DCI-VPN-OUT entry 761884294 set large-community name DCI-FROM-FABRIC
+set policy DCI-VPN-OUT entry 761884294 action permit
+set policy only-self-out
+set policy only-self-out entry 10
+set policy only-self-out entry 10 match as-path SELF
+set policy only-self-out entry 10 action permit
+set router bgp bfd enabled true
+set router bgp bmp target lab
+set router bgp bmp target lab address 172.20.20.200
+set router bgp bmp target lab afi-safi evpn
+set router bgp bmp target lab afi-safi evpn adj-rib-in-post
+set router bgp bmp target lab afi-safi evpn loc-rib
+set router bgp bmp target lab afi-safi vpnv4
+set router bgp bmp target lab afi-safi vpnv4 adj-rib-in-post
+set router bgp bmp target lab afi-safi vpnv4 loc-rib
+set router bgp bmp target lab afi-safi vpnv6
+set router bgp bmp target lab afi-safi vpnv6 adj-rib-in-post
+set router bgp bmp target lab afi-safi vpnv6 loc-rib
+set router bgp bmp target lab max-retry 5
+set router bgp bmp target lab min-retry 1
+set router bgp bmp target lab port 5000
+set router bgp global
+set router bgp global as 4200000016
+set router bgp global router-id 10.0.0.16
+set router bgp interface-neighbor uplink0
+set router bgp interface-neighbor uplink0 neighbor-group FABRIC
+set router bgp interface-neighbor uplink0 remote-as external
+set router bgp interface-neighbor uplink0 timers hold-time 9
+set router bgp interface-neighbor uplink1
+set router bgp interface-neighbor uplink1 neighbor-group FABRIC
+set router bgp interface-neighbor uplink1 remote-as external
+set router bgp interface-neighbor uplink1 timers hold-time 9
+set router bgp neighbor 2001:db8:e::a1
+set router bgp neighbor 2001:db8:e::a1 afi-safi ipv4
+set router bgp neighbor 2001:db8:e::a1 afi-safi ipv4 enabled false
+set router bgp neighbor 2001:db8:e::a1 afi-safi vpnv4
+set router bgp neighbor 2001:db8:e::a1 afi-safi vpnv4 enabled true
+set router bgp neighbor 2001:db8:e::a1 afi-safi vpnv4 policy in DCI-VPN-IN
+set router bgp neighbor 2001:db8:e::a1 afi-safi vpnv4 policy out DCI-VPN-OUT
+set router bgp neighbor 2001:db8:e::a1 afi-safi vpnv6
+set router bgp neighbor 2001:db8:e::a1 afi-safi vpnv6 enabled true
+set router bgp neighbor 2001:db8:e::a1 afi-safi vpnv6 policy in DCI-VPN-IN
+set router bgp neighbor 2001:db8:e::a1 afi-safi vpnv6 policy out DCI-VPN-OUT
+set router bgp neighbor 2001:db8:e::a1 bfd enabled false
+set router bgp neighbor 2001:db8:e::a1 ebgp-multihop 16
+set router bgp neighbor 2001:db8:e::a1 enabled true
+set router bgp neighbor 2001:db8:e::a1 remote-as 4200000014
+set router bgp neighbor 2001:db8:e::a1 update-source 2001:db8:e::a11
+set router bgp neighbor 2001:db8:e::a2
+set router bgp neighbor 2001:db8:e::a2 afi-safi ipv4
+set router bgp neighbor 2001:db8:e::a2 afi-safi ipv4 enabled false
+set router bgp neighbor 2001:db8:e::a2 afi-safi vpnv4
+set router bgp neighbor 2001:db8:e::a2 afi-safi vpnv4 enabled true
+set router bgp neighbor 2001:db8:e::a2 afi-safi vpnv4 policy in DCI-VPN-IN
+set router bgp neighbor 2001:db8:e::a2 afi-safi vpnv4 policy out DCI-VPN-OUT
+set router bgp neighbor 2001:db8:e::a2 afi-safi vpnv6
+set router bgp neighbor 2001:db8:e::a2 afi-safi vpnv6 enabled true
+set router bgp neighbor 2001:db8:e::a2 afi-safi vpnv6 policy in DCI-VPN-IN
+set router bgp neighbor 2001:db8:e::a2 afi-safi vpnv6 policy out DCI-VPN-OUT
+set router bgp neighbor 2001:db8:e::a2 bfd enabled false
+set router bgp neighbor 2001:db8:e::a2 ebgp-multihop 16
+set router bgp neighbor 2001:db8:e::a2 enabled true
+set router bgp neighbor 2001:db8:e::a2 remote-as 4200000018
+set router bgp neighbor 2001:db8:e::a2 update-source 2001:db8:e::a11
+set router bgp neighbor-group FABRIC
+set router bgp neighbor-group FABRIC afi-safi evpn
+set router bgp neighbor-group FABRIC afi-safi evpn enabled true
+set router bgp neighbor-group FABRIC afi-safi ipv4
+set router bgp neighbor-group FABRIC afi-safi ipv4 enabled true
+set router bgp neighbor-group FABRIC afi-safi ipv6
+set router bgp neighbor-group FABRIC afi-safi ipv6 enabled true
+set router bgp neighbor-group FABRIC policy in DCI-FABRIC-IN
+set router bgp neighbor-group FABRIC policy out DCI-FABRIC-OUT
+set router bgp segment-routing srv6 locator DCI
+set router bgp timer adv-interval ebgp 0
+set router bgp vrf vrf3981
+set router bgp vrf vrf3981 afi-safi ipv4
+set router bgp vrf vrf3981 afi-safi ipv4 network 10.0.16.0/24
+set router bgp vrf vrf3981 afi-safi ipv6
+set router bgp vrf vrf3981 afi-safi ipv6 network 2001:db8:16::/48
+set router bgp vrf vrf3981 encapsulation srv6
+set router bgp vrf vrf3981 evpn advertise-ipv4 true
+set router bgp vrf vrf3981 evpn advertise-ipv6 true
+set router bgp vrf vrf3981 evpn l3vni 3981
+set router bgp vrf vrf3981 evpn router-mac 02:dc:0a:00:00:10
+set router bgp vrf vrf3981 gateway-pe true
+set router bgp vrf vrf3981 rd 10.0.0.16:3981
+set router bgp vrf vrf3981 segment-routing srv6 function 3981
+set router bgp vrf vrf3982
+set router bgp vrf vrf3982 afi-safi ipv4
+set router bgp vrf vrf3982 afi-safi ipv4 network 10.0.17.0/24
+set router bgp vrf vrf3982 afi-safi ipv6
+set router bgp vrf vrf3982 afi-safi ipv6 network 2001:db8:17::/48
+set router bgp vrf vrf3982 encapsulation srv6
+set router bgp vrf vrf3982 evpn advertise-ipv4 true
+set router bgp vrf vrf3982 evpn advertise-ipv6 true
+set router bgp vrf vrf3982 evpn l3vni 3982
+set router bgp vrf vrf3982 evpn router-mac 02:dc:0a:00:00:10
+set router bgp vrf vrf3982 gateway-pe true
+set router bgp vrf vrf3982 rd 10.0.0.16:3982
+set router bgp vrf vrf3982 segment-routing srv6 function 3982
+set router bgp vrf vrf104100
+set router bgp vrf vrf104100 afi-safi ipv6
+set router bgp vrf vrf104100 afi-safi ipv6 network fd00:dc1:a::/48
+set router bgp vrf vrf104100 afi-safi ipv6 network fd00:dc1:ff::a1/128
+set router bgp vrf vrf104100 encapsulation vxlan
+set router bgp vrf vrf104100 evpn advertise-ipv6 true
+set router bgp vrf vrf104100 evpn l3vni 104100
+set router bgp vrf vrf104100 evpn router-mac 02:dc:01:00:00:10
+set router bgp vrf vrf104100 rd 10.0.0.16:1001
+set router bgp afi-safi evpn
+set router bgp afi-safi evpn advertise-all-vni true
+set router bgp afi-safi evpn encapsulation vxlan
+set router bgp afi-safi evpn kernel-route-exchange true
+set router bgp afi-safi evpn vtep-source 10.0.0.16
+set router bgp afi-safi ipv4
+set router bgp afi-safi ipv4 bestpath as-path multipath-relax true
+set router bgp afi-safi ipv4 maximum-paths 8
+set router bgp afi-safi ipv4 network 10.0.0.16/32
+set router bgp afi-safi ipv6
+set router bgp afi-safi ipv6 bestpath as-path multipath-relax true
+set router bgp afi-safi ipv6 maximum-paths 8
+set router bgp afi-safi ipv6 network 2001:db8:e::a11/128
+set router static ipv6 route fd00:dc1:a::/48
+set router static ipv6 route fd00:dc1:a::/48 nexthop blackhole
+set router static vrf vrf3981
+set router static vrf vrf3981 ipv4 route 10.0.16.0/24
+set router static vrf vrf3981 ipv4 route 10.0.16.0/24 nexthop blackhole
+set router static vrf vrf3981 ipv6 route 2001:db8:16::/48
+set router static vrf vrf3981 ipv6 route 2001:db8:16::/48 nexthop blackhole
+set router static vrf vrf3982
+set router static vrf vrf3982 ipv4 route 10.0.17.0/24
+set router static vrf vrf3982 ipv4 route 10.0.17.0/24 nexthop blackhole
+set router static vrf vrf3982 ipv6 route 2001:db8:17::/48
+set router static vrf vrf3982 ipv6 route 2001:db8:17::/48 nexthop blackhole
+set segment-routing locator DCI
+set segment-routing locator DCI prefix fd00:dc1:a::/48

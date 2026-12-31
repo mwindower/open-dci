@@ -1,7 +1,7 @@
-// Package gateway turns an FRR box attached to EVPN fabrics (a dedicated
+// Package gateway turns a zebra-rs box attached to EVPN fabrics (a dedicated
 // gateway, e.g. at the exit) into an open-dci gateway: it provisions the tenant
-// VRFs as L3VNIs, applies the kernel part, adds the FRR configuration and keeps
-// both in place when the base system rewrites its own config.
+// VRFs as L3VNIs, applies the kernel part, adds the zebra-rs configuration and
+// keeps both in place when the base system rewrites its own config.
 package gateway
 
 import (
@@ -11,20 +11,23 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/vishvananda/netlink"
+
 	"github.com/mwindower/open-dci/internal/config"
-	"github.com/mwindower/open-dci/internal/frr"
+	"github.com/mwindower/open-dci/internal/zebra"
 )
 
 // Gateway reconciles one gateway.
 type Gateway struct {
 	Config *config.Config
-	FRR    frr.Vtysh
+	Zebra  zebra.Vtyctl
 	Log    *slog.Logger
-	// StateFile remembers the last applied FRR snippet, so that lines
+	// StateFile remembers the last applied zebra-rs lines, so that lines
 	// dropped from the config (networks, peers) can be removed again.
 	StateFile string
 	// SkipKernel leaves the kernel alone (render/diff on a non-gateway host).
@@ -41,7 +44,7 @@ type Gateway struct {
 	static    *config.Config
 	apiStatus APIStatus
 	// screen: the API networks set aside this round (conflicts with the
-	// kernel or FRR) and the configs before and after (Config is screened
+	// kernel or zebra-rs) and the configs before and after (Config is screened
 	// while unscreened is set)
 	blocked, lastBlocked []config.Skipped
 	unscreened, screened *config.Config
@@ -52,77 +55,57 @@ type Gateway struct {
 	Monitor *Monitor
 
 	lastReadiness Readiness
-	// evpnSessions: the neighbors with an established EVPN session, as of
-	// the last readiness check
-	evpnSessions map[string]bool
 	// gate is the debounced readiness Run renders with; nil outside Run
-	gate *Readiness
-	// held overrides the readiness for the rest of a reconcile whose apply
-	// resets the BGP sessions (Result.SessionReset)
-	held       *Readiness
+	gate       *Readiness
 	lastLogged string
 	// withdrawn is set by Run while the gateway is unhealthy: it announces
 	// nothing, like a drained one
 	withdrawn *Health
 	routerID  string
-	// lastAggregates: the active aggregates, kept when FRR can't be asked
-	lastAggregates map[string]bool
+	// fabric: what the last reading of the fabric's type-5 routes said, kept
+	// when zebra-rs can't be asked
+	fabric fabricState
 	// settled: networks (VRFs) that passed their health checks once; only
 	// these can make the gateway withdraw
 	settled map[string]bool
-	// stuck: prefixes without best path the last health check found;
-	// stuckSince: since when each prefix is seen without best path
-	// (confirmStuck); cleared: when Run last re-ran the best-path selection
-	// for each
-	stuck      []stuckPrefix
-	stuckSince map[stuckPrefix]time.Time
-	cleared    map[stuckPrefix]time.Time
-	// now and sleepFn replace time.Now and time.Sleep in tests
-	now     func() time.Time
-	sleepFn func(time.Duration)
 }
 
 // Result describes what a reconcile did.
 type Result struct {
-	Identity frr.Identity
-	Missing  []frr.Line // desired lines that were not in the running config
-	Removed  string     // commands applied to remove stale lines
-	// RemovedL3VNIs releases the L3VNIs of dropped provisioned VRFs; it is
-	// applied before Removed
-	RemovedL3VNIs string
-	Applied       bool
+	Identity zebra.Identity
+	Missing  []string // desired lines that were not in the running config
+	Removed  []string // delete commands for stale lines
+	Applied  bool     // missing lines were applied
 	// Readiness decides whether locator and loopback are announced
 	Readiness Readiness
-	// SessionReset: the apply activates an address family on a BGP session,
-	// which makes FRR reset it; the locator is withheld meanwhile
-	SessionReset bool
 	// Drained: announces nothing (open-dci drain)
 	Drained bool
 	// Withdrawn: Run found the gateway unhealthy and withdrew it (Reason)
 	Withdrawn Health
 }
 
-// Plan computes the desired FRR snippet and its difference to the running
+// Plan computes the desired zebra-rs lines and their difference to the running
 // configuration, without changing anything.
-func (g *Gateway) Plan() (desired string, res Result, err error) {
+func (g *Gateway) Plan() (desired []string, res Result, err error) {
 	if err := g.apiReady(); err != nil {
-		return "", res, err
+		return nil, res, err
 	}
-	running, err := g.FRR.RunningConfig()
+	running, err := g.Zebra.Running()
 	if err != nil {
-		return "", res, fmt.Errorf("read running-config: %w", err)
+		return nil, res, fmt.Errorf("read running-config: %w", err)
 	}
-	id, err := g.identity(running)
+	base, err := zebra.DiscoverBase(running, g.Config.Transport.VRF)
 	if err != nil {
-		return "", res, err
+		return nil, res, err
 	}
-	g.screen(running)
+	id, err := g.identity(base)
+	if err != nil {
+		return nil, res, err
+	}
+	g.screen(base)
 	res.Readiness = g.readiness()
 	if g.gate != nil {
 		res.Readiness = *g.gate
-	}
-	if g.held != nil {
-		res.Readiness = *g.held
 	}
 	id.Withhold = !res.Readiness.Ready
 	withdrawn := g.withdrawn
@@ -133,88 +116,69 @@ func (g *Gateway) Plan() (desired string, res Result, err error) {
 		}
 	}
 	id.Drain = g.Drained() || withdrawn != nil
-	id.Aggregates = g.activeAggregates()
+	g.fabric = g.readFabric()
+	id.Aggregates = g.fabric.Aggregates
+	id.FabricRTs = stickyRTs(g.Config.Networks, g.fabric.RTs, base.ImportRTs)
 	res.Drained = g.Drained()
 	if withdrawn != nil {
 		res.Withdrawn = *withdrawn
 	}
 	g.routerID = id.RouterID
 	res.Identity = id
-	desired, err = frr.Render(g.Config, id)
+	desired, err = zebra.Render(g.Config, id)
 	if err != nil {
-		return "", res, err
+		return nil, res, err
 	}
-	want, have := frr.Parse(desired), frr.Parse(running)
-	res.Missing = frr.Missing(want, have)
-	if !id.Withhold && !id.Drain && resetsSessions(res.Missing, g.evpnSessions) {
-		// the apply resets the sessions the readiness was judged on: once
-		// they are back, a locator announced now would attract traffic
-		// before the fabric's routes have arrived again
-		res.Readiness = Readiness{Reason: "BGP sessions reset by activating an address family"}
-		res.SessionReset = true
-		id.Withhold = true
-		res.Identity = id
-		if desired, err = frr.Render(g.Config, id); err != nil {
-			return "", res, err
-		}
-		want = frr.Parse(desired)
-		res.Missing = frr.Missing(want, have)
-	}
+	res.Missing = zebra.Missing(desired, running)
 	if prev, err := os.ReadFile(g.StateFile); err == nil {
-		res.RemovedL3VNIs = frr.L3VNIRemovals(frr.Parse(string(prev)), want)
-		res.Removed = frr.Removals(frr.Present(frr.Parse(string(prev)), have), want)
+		res.Removed = zebra.Removals(zebra.Parse(string(prev)), running, desired)
 	}
 	return desired, res, nil
 }
 
-// Reconcile brings kernel and FRR to the desired state once.
+// Reconcile brings kernel and zebra-rs to the desired state once.
 //
-// Order: the kernel first (FRR needs the VRFs), then stale FRR lines are
-// removed, then devices of provisioned networks that are gone (FRR must have
-// released their L3VNI), then their FRR VRFs, and finally missing lines are
-// applied.
+// Order: the kernel first (zebra-rs adopts the VRF devices it finds), then
+// stale lines are removed and missing ones added in one atomic commit, then
+// the devices of provisioned networks that are gone.
 func (g *Gateway) Reconcile() (Result, error) {
 	unlock, err := g.lock()
 	if err != nil {
 		return Result{}, fmt.Errorf("lock %s: %w", g.LockFile(), err)
 	}
 	defer unlock()
+	// the kernel flags a dump during which something changed (zebra-rs installs
+	// routes and next hops all the time); everything here can simply be repeated
+	for i := 0; ; i++ {
+		res, err := g.reconcile()
+		if i == 4 || !errors.Is(err, netlink.ErrDumpInterrupted) {
+			return res, err
+		}
+	}
+}
+
+func (g *Gateway) reconcile() (Result, error) {
 	desired, res, err := g.Plan()
 	if err != nil {
 		return res, err
-	}
-	if res.SessionReset {
-		// withheld until Run's readiness poll sees the reset sessions
-		// converged again
-		g.held = &res.Readiness
-		defer func() { g.held = nil }()
-		if g.gate != nil {
-			g.gate = &res.Readiness
-		}
 	}
 	if !g.SkipKernel {
 		if err := EnsureKernel(g.Config, res.Identity); err != nil {
 			return res, fmt.Errorf("kernel: %w", err)
 		}
 	}
-	if res.RemovedL3VNIs != "" {
-		g.Log.Info("releasing L3VNIs", "commands", res.RemovedL3VNIs)
-		if err := g.FRR.Apply(res.RemovedL3VNIs); err != nil {
-			return res, fmt.Errorf("release L3VNIs: %w", err)
-		}
+	if len(res.Removed) > 0 {
+		g.Log.Info("removing stale configuration", "commands", strings.Join(res.Removed, "; "))
 	}
-	if res.Removed != "" {
-		g.Log.Info("removing stale configuration", "commands", res.Removed)
-		// zebra tells bgpd asynchronously that an L3VNI is gone; until then
-		// bgpd refuses to delete the VRF's instance
-		err := g.FRR.Apply(res.Removed)
-		for i := 0; err != nil && res.RemovedL3VNIs != "" && i < 10; i++ {
-			time.Sleep(500 * time.Millisecond)
-			err = g.FRR.Apply(res.Removed)
+	for _, l := range res.Missing {
+		g.Log.Info("drift", "line", l)
+	}
+	changed := len(res.Removed)+len(res.Missing) > 0
+	if changed {
+		if err := g.Zebra.Apply(slices.Concat(res.Removed, zebra.Pruned(res.Removed, desired), res.Missing)); err != nil {
+			return res, fmt.Errorf("apply: %w", err)
 		}
-		if err != nil {
-			return res, fmt.Errorf("remove stale configuration: %w", err)
-		}
+		res.Applied = len(res.Missing) > 0
 	}
 	if !g.SkipKernel {
 		vrfs, err := removeStaleL3VNIs(g.Config, res.Identity)
@@ -223,35 +187,19 @@ func (g *Gateway) Reconcile() (Result, error) {
 		}
 		for _, vrf := range vrfs {
 			g.Log.Info("removed provisioned vrf", "vrf", vrf)
-			// best effort: an inactive, empty FRR VRF is harmless
-			if err := g.FRR.Apply(frr.RemoveVRF(vrf)); err != nil {
-				g.Log.Warn("remove FRR vrf", "vrf", vrf, "err", err)
-			}
 		}
 	}
-	if len(res.Missing) > 0 {
-		for _, l := range res.Missing {
-			if l.Leaf { // block headers are implied by their commands
-				g.Log.Info("drift", "context", strings.Join(l.Context, " > "), "line", l.Text)
-			}
-		}
-		// the state file keeps the whole desired config, the batch leaves
-		// out the SRv6 block when it is in sync (re-entering it makes FRR
-		// re-install every SID)
-		if err := g.FRR.Apply(frr.Batch(desired, res.Missing)); err != nil {
-			return res, fmt.Errorf("apply: %w", err)
-		}
-		res.Applied = true
-	}
-	if res.Removed != "" || res.Applied {
+	if changed {
 		if err := g.saveState(desired); err != nil {
 			return res, err
 		}
-		// verify: FRR must now show every desired line
-		if _, after, err := g.Plan(); err != nil {
-			return res, err
-		} else if len(after.Missing) > 0 {
-			return res, fmt.Errorf("%d line(s) still missing after apply, e.g. %q", len(after.Missing), after.Missing[0].Text)
+		// verify: every desired line must be in the running configuration now
+		running, err := g.Zebra.Running()
+		if err != nil {
+			return res, fmt.Errorf("read running-config: %w", err)
+		}
+		if m := zebra.Missing(desired, running); len(m) > 0 {
+			return res, fmt.Errorf("%d line(s) still missing after apply, e.g. %q", len(m), m[0])
 		}
 	} else if _, err := os.Stat(g.StateFile); errors.Is(err, os.ErrNotExist) {
 		if err := g.saveState(desired); err != nil {
@@ -262,13 +210,11 @@ func (g *Gateway) Reconcile() (Result, error) {
 }
 
 // Run reconciles until ctx is done. Errors are logged and retried, which also
-// covers FRR not being up yet and the base system reloading its config.
+// covers zebra-rs not being up yet and the base system reloading its config.
 // Between reconciles it checks readiness every readyPoll. A change that holds
 // for readyDebounceN polls triggers a reconcile at once: the locator is
 // withdrawn when the EVPN sessions go down and announced again once they have
-// converged. The debounce keeps a transient reading (e.g. while frr-reload
-// rewrites the config) from reconciling in the middle of someone else's
-// change.
+// converged. The debounce keeps a transient reading from flapping the locator.
 func (g *Gateway) Run(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -290,7 +236,7 @@ func (g *Gateway) Run(ctx context.Context, interval time.Duration) {
 		switch {
 		case err != nil:
 			g.Log.Error("reconcile", "err", err)
-		case res.Applied || res.Removed != "":
+		case res.Applied || len(res.Removed) > 0:
 			g.Log.Info("reconciled", "asn", res.Identity.ASN, "routerID", res.Identity.RouterID, "applied", res.Applied, "missingLines", len(res.Missing))
 		default:
 			g.Log.Debug("in sync")
@@ -325,9 +271,6 @@ func (g *Gateway) Run(ctx context.Context, interval time.Duration) {
 					continue
 				}
 				h := g.checkHealth(g.routerID, false)
-				if n := g.recoverBestPaths(time.Now()); n > 0 {
-					g.Monitor.update(func(s *Snapshot) { s.BestPathRecoveries += uint64(n) })
-				}
 				if h.OK {
 					bad, good = 0, good+1
 				} else {
@@ -346,6 +289,11 @@ func (g *Gateway) Run(ctx context.Context, interval time.Duration) {
 				case g.withdrawn != nil && !h.OK:
 					g.withdrawn = &h // keep the reason current
 				}
+				// a new leaf (route target) or the first or last host of an
+				// aggregate: don't wait for the interval
+				if !g.readFabric().equal(g.fabric) {
+					break wait
+				}
 			case <-poll.C:
 				r := g.readiness()
 				if debounce.flip(r.Ready, g.gate.Ready) {
@@ -357,13 +305,9 @@ func (g *Gateway) Run(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// identity discovers ASN and router-id from FRR, checks them against the
-// config (if set) and verifies that every VRF has a BGP instance.
-func (g *Gateway) identity(running string) (frr.Identity, error) {
-	base, err := frr.DiscoverBase(running)
-	if err != nil {
-		return frr.Identity{}, err
-	}
+// identity checks what the running configuration says about the base setup
+// against the config and the requirements.
+func (g *Gateway) identity(base zebra.Base) (zebra.Identity, error) {
 	id := base.Identity
 	gw := g.Config.Gateway
 	if gw.ASN != 0 && gw.ASN != id.ASN {
@@ -378,21 +322,29 @@ func (g *Gateway) identity(running string) (frr.Identity, error) {
 	if id.RouterID == "" {
 		return id, fmt.Errorf("the BGP instance has no explicit router-id; set gateway.routerID")
 	}
-	if tv := g.Config.Transport.VRF; tv != "" && !base.VRFInstances[tv] {
-		return id, fmt.Errorf("no BGP instance for the transport vrf %s (router bgp %d vrf %s) in the running configuration", tv, id.ASN, tv)
+	if tv := g.Config.Transport.VRF; tv != "" {
+		if !base.VRFInstances[tv] {
+			return id, fmt.Errorf("no BGP instance for the transport vrf %s (router bgp vrf %s) in the running configuration", tv, tv)
+		}
+		if len(id.TransportRTs) == 0 {
+			return id, fmt.Errorf("the transport vrf %s has no EVPN export route target (vrf %s evpn route-target export)", tv, tv)
+		}
 	}
 	if !base.AdvertiseAllVNI {
-		return id, fmt.Errorf("the provisioned L3VNIs need \"advertise-all-vni\" in the default BGP instance's l2vpn evpn address family")
+		return id, fmt.Errorf("the provisioned L3VNIs need \"advertise-all-vni true\" in the BGP instance's evpn address family")
+	}
+	if len(id.FabricGroups) == 0 {
+		return id, fmt.Errorf("no interface-neighbor in a neighbor-group with the evpn address family: open-dci filters the sessions into the fabric through their group")
 	}
 	return id, nil
 }
 
-func (g *Gateway) saveState(desired string) error {
+func (g *Gateway) saveState(desired []string) error {
 	if g.StateFile == "" {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(g.StateFile), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(g.StateFile, []byte(desired), 0o644)
+	return os.WriteFile(g.StateFile, []byte(strings.Join(desired, "\n")+"\n"), 0o644)
 }

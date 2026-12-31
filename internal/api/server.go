@@ -2,7 +2,7 @@
 // "open-dci run --api-listen": gRPC, gRPC-Web and Connect on one handler,
 // with gRPC reflection for tools like grpcurl. Every call needs the bearer
 // token. Reads answer from what run collected last (the Monitor), so they
-// never call into FRR; writes change the gateway's API networks, which run
+// never call into zebra-rs; writes change the gateway's API networks, which run
 // reconciles right away.
 package api
 
