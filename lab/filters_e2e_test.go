@@ -5,14 +5,19 @@ package lab
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The safety net: only prefixes in a network's allowlist leave or enter its
 // VRF, and a peer only delivers routes with configured route targets, up to
 // maxPrefixes. Each test breaks one side on purpose and checks that the other
 // side holds.
+
+// settle is how long a route gets to show up where it must not.
+const settle = 8 * time.Second
 
 // vtyshConf runs configuration commands on node (inside "configure").
 func vtyshConf(node string, cmds ...string) error {
@@ -193,6 +198,83 @@ func TestMaxPrefixes(t *testing.T) {
 	}
 	waitFor(t, converge, func() error { return opendci("gw-a1", "status") })
 	waitFor(t, converge, func() error { return lab.Ping("m-a", mB.v4, 0) })
+}
+
+// A network moves to another stitched group: only its route target changes,
+// its prefix and RD stay. The gateways of other partitions must drop its
+// routes from the VRF of the old group, or that tenant could still reach it.
+// gw-a1 has a network in each group, both allowing the prefix, so only the
+// route target separates them. The prefix is announced by hand (there is no
+// machine in the network).
+func TestRouteTargetChange(t *testing.T) {
+	labReady(t)
+	const (
+		prefix   = "10.91.32.0/24"
+		rd       = "10.0.1.16:4091"
+		old, new = "65535:4091", "65535:4092"
+	)
+	raw, err := os.ReadFile("configs/api-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(gw string, networks ...any) {
+		t.Helper()
+		if code, out := apiCall(t, gw, "SetNetworks", strings.TrimSpace(string(raw)), map[string]any{"owner": "e2e-rt", "networks": networks}); code != 200 {
+			t.Fatalf("%s: %d %v", gw, code, out)
+		}
+	}
+	network := func(vni int, rt string) any {
+		return map[string]any{"vrf": fmt.Sprintf("vrf%d", vni), "vni": vni, "routeTarget": rt, "prefixes": []string{prefix}}
+	}
+	announce := func(no string) error {
+		if err := vtyshConf("gw-b1", "vrf vrf4091", no+"ip route "+prefix+" blackhole"); err != nil {
+			return err
+		}
+		return vtyshConf("gw-b1", "router bgp 4200000026 vrf vrf4091", "address-family ipv4 unicast", no+"network "+prefix)
+	}
+	announced := false
+	defer func() {
+		if announced {
+			announce("no ")
+		}
+		set("gw-a1")
+		set("gw-b1")
+		waitFor(t, converge, provisioned("gw-a1", "vrf3991", false))
+		waitFor(t, converge, provisioned("gw-a1", "vrf3992", false))
+		waitFor(t, converge, provisioned("gw-b1", "vrf4091", false))
+	}()
+	set("gw-a1", network(3991, old), network(3992, new))
+	set("gw-b1", network(4091, old))
+	waitFor(t, converge, provisioned("gw-a1", "vrf3991", true))
+	waitFor(t, converge, provisioned("gw-a1", "vrf3992", true))
+	waitFor(t, converge, provisioned("gw-b1", "vrf4091", true))
+	if err := announce(""); err != nil {
+		t.Fatal(err)
+	}
+	announced = true
+
+	in := func(vrf string, want bool) func() error {
+		return func() error {
+			out, err := lab.KernelRoute("gw-a1", vrf, prefix)
+			if err != nil || strings.Contains(out, "seg6") != want {
+				return fmt.Errorf("gw-a1: %s in %s's kernel table: want %v: %v %s", prefix, vrf, want, err, out)
+			}
+			if want {
+				return present("gw-a1", "vrf "+vrf+" ipv4 unicast", prefix)()
+			}
+			return absent("gw-a1", "vrf "+vrf+" ipv4 unicast", prefix)()
+		}
+	}
+	waitFor(t, converge, in("vrf3991", true))
+	if err := in("vrf3992", false)(); err != nil {
+		t.Error(err)
+	}
+	for _, c := range []struct{ rt, vrf, left string }{{new, "vrf3992", "vrf3991"}, {old, "vrf3991", "vrf3992"}} {
+		set("gw-b1", network(4091, c.rt))
+		waitFor(t, converge, present("gw-a1", "ipv4 vpn rd "+rd, prefix))
+		waitFor(t, converge, in(c.vrf, true))
+		waitFor(t, 2*settle, in(c.left, false))
+	}
 }
 
 // An aggregate disappears everywhere once its partition has no more specific

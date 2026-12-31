@@ -144,6 +144,7 @@ Routing tables of every node: [Routing tables](lab-routing.md).
 | `TestDefaultRoute` | partition C (`defaultRoute: export`) shares m-c's default route: partition A (`import`) reaches an address behind it via SRv6, partition B doesn't get it; a default route from A's own fabric wins |
 | `TestExportFilter` | a machine announces a prefix outside the allowlist and a default route: learned by the gateway, never exported |
 | `TestImportFilter` | the remote gateway exports a prefix outside the local allowlist: received as VPN route, never imported |
+| `TestRouteTargetChange` | a network of partition B moves to another route target and back, prefix and RD unchanged: gw-a1 has it in the VRF of the new group only |
 | `TestPeerRouteTargetFilter` | the remote gateway sends a route target that isn't configured: dropped at the session |
 | `TestMaxPrefixes` | a peer exceeding `maxPrefixes` loses its session; limit restored by open-dci, session back after `clear bgp` |
 
