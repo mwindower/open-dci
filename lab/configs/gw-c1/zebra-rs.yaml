@@ -23,8 +23,9 @@ policy:
 router:
   bgp:
     global: {as: 4200000036, router-id: 10.0.2.16}
-    # no "timer adv-interval" here: open-dci sets it together with its peers, as
-    # zebra-rs only passes it on to peers that already exist
+    # no "timer adv-interval" here: open-dci sets it once the sessions exist, as
+    # zebra-rs only passes it on to those. open-dci also activates the VPN address
+    # families in the group.
     # BFD: detects a neighbour that stops forwarding while its link stays up (hung
     # node, one-way link) in 3 x 300 ms (fixed) instead of the hold time
     bfd: {enabled: true}
@@ -46,7 +47,6 @@ router:
     - name: ipv6
       maximum-paths: 8
       bestpath: {as-path: {multipath-relax: true}}
-      network: [{prefix: "2001:db8:e::c11/128"}]   # the VPN sessions' own end (vpnSource)
     # required for the L3VNIs open-dci provisions
     - {name: evpn, advertise-all-vni: true, kernel-route-exchange: true, encapsulation: vxlan, vtep-source: 10.0.2.16}
 

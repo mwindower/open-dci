@@ -2,7 +2,7 @@
 # with gw-c2): two uplinks into partition C's fabric, each
 # carrying underlay IPv4, EVPN, the VPN routes and the SRv6 transport (IPv6).
 waitInterfaces: [uplink0, uplink1]
-loopback: [10.0.2.16/32, "2001:db8:e::c11/128"]   # VTEP; own end of the VPN sessions
+loopback: [10.0.2.16/32]
 interfaces:
   - {name: uplink0, mtu: 9216}
   - {name: uplink1, mtu: 9216}

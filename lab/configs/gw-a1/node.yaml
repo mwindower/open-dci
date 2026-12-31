@@ -5,7 +5,7 @@
 # with a bridge of its own (br104100), at MTU 9000. open-dci provisions the tenant
 # VRFs, joins the DCI VRF with a veth and raises the DCI devices' MTU.
 waitInterfaces: [uplink0, uplink1]
-loopback: [10.0.0.16/32, "2001:db8:e::a11/128"]   # VTEP; own end of the VPN sessions
+loopback: [10.0.0.16/32]
 vrfs:
   - {name: vrf104100, table: 1001}
 vnis:

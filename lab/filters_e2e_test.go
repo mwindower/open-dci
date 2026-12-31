@@ -143,8 +143,7 @@ func TestPeerRouteTargetFilter(t *testing.T) {
 	defer lab.Exec("gw-b1", "pkill", "-CONT", "-f", "open-dci run")
 	swap := func(from, to string) error {
 		return lab.ZebraApply("gw-b1",
-			"delete vrf vrf4011 ipv4 route-target export "+from, "set vrf vrf4011 ipv4 route-target export "+to,
-			"delete ext-community-set DCI-vrf4011 members rt:"+from, "set ext-community-set DCI-vrf4011 members rt:"+to)
+			"delete vrf vrf4011 ipv4 route-target export "+from, "set vrf vrf4011 ipv4 route-target export "+to)
 	}
 	if err := swap("65535:1001", "65535:1999"); err != nil {
 		t.Fatal(err)

@@ -130,6 +130,7 @@ type Base struct {
 // instances from a running configuration. transportVRF may be empty.
 func DiscoverBase(running []string, transportVRF string) (Base, error) {
 	b := Base{VRFInstances: map[string]bool{}, L3VNIs: map[uint32]string{}, ImportRTs: map[string][]string{}}
+	b.Interfaces = map[string]string{}
 	groups, evpn := map[string]bool{}, map[string]bool{}
 	for _, l := range running {
 		f := strings.Fields(l)[1:]
@@ -146,6 +147,7 @@ func DiscoverBase(running []string, transportVRF string) (Base, error) {
 			b.AdvertiseAllVNI = true
 		case match(f, "router bgp interface-neighbor * neighbor-group *"):
 			groups[f[5]] = true
+			b.Interfaces[f[3]] = f[5]
 		case match(f, "router bgp neighbor-group * afi-safi evpn enabled true"):
 			evpn[f[3]] = true
 		case match(f, "vrf * evpn route-target import *"):
@@ -157,8 +159,8 @@ func DiscoverBase(running []string, transportVRF string) (Base, error) {
 		}
 		if len(f) >= 4 && match(f[:4], "router bgp vrf *") {
 			b.VRFInstances[f[3]] = true
-			if match(f[4:], "evpn l3vni *") {
-				if v, err := strconv.ParseUint(f[6], 10, 32); err == nil {
+			if match(f[4:], "afi-safi evpn l3vni *") {
+				if v, err := strconv.ParseUint(f[7], 10, 32); err == nil {
 					b.L3VNIs[uint32(v)] = f[3]
 				}
 			}

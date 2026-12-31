@@ -105,16 +105,19 @@ func (g *Gateway) Status(routes string) (*Status, error) {
 		api.Skipped = append(slices.Clone(api.Skipped), blocked...)
 		st.API = &api
 	}
+	if reason := g.locatorHeld(); st.Announced && reason != "" {
+		st.Announced, st.WithheldReason = false, reason
+	}
 	peers, _ := g.bgpPeers()
 	for _, p := range g.Config.Peers {
-		ps := PeerStatus{Address: p.Address, ASN: p.ASN, State: "unknown"}
+		ps := PeerStatus{Address: p.Neighbor(), ASN: p.ASN, State: "unknown"}
 		for _, n := range peers[afVPNv4] {
-			if n.Neighbor == p.Address {
-				ps.State, ps.Uptime, ps.V4Accepted, ps.V4Sent = n.State, n.UpDown, n.Received, n.Sent
+			if n.Neighbor == p.Neighbor() {
+				ps.ASN, ps.State, ps.Uptime, ps.V4Accepted, ps.V4Sent = n.RemoteAS, n.State, n.UpDown, n.Received, n.Sent
 			}
 		}
 		for _, n := range peers[afVPNv6] {
-			if n.Neighbor == p.Address {
+			if n.Neighbor == p.Neighbor() {
 				ps.V6Accepted, ps.V6Sent = n.Received, n.Sent
 			}
 		}
@@ -209,7 +212,7 @@ type vrfRoute struct {
 	LargeComm string `json:"large_community"`
 }
 
-// remote: the route came from the VPN, which the peers' inbound policy marks.
+// remote: the route came from the VPN, which the VRF's import policy marks.
 func (r vrfRoute) remote(asn uint32) bool {
 	return slices.Contains(strings.Fields(r.LargeComm), zebra.FromVPN(asn))
 }

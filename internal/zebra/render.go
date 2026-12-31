@@ -9,7 +9,6 @@ package zebra
 
 import (
 	"fmt"
-	"hash/fnv"
 	"net/netip"
 	"slices"
 
@@ -45,6 +44,10 @@ type Identity struct {
 	// FabricGroups are the base config's neighbor-groups of the EVPN
 	// sessions into the fabric; open-dci binds its policies to them.
 	FabricGroups []string
+	// Interfaces maps the base config's unnumbered sessions to their
+	// neighbor-group. open-dci activates the VPN address families in the
+	// groups of peers[].interface.
+	Interfaces map[string]string
 	// FabricRTs are the route targets seen on the fabric's type-5 routes per
 	// VNI. zebra-rs imports by exact route target, while auto-derived ones
 	// carry the ASN of each leaf, so they have to be listed.
@@ -59,36 +62,46 @@ func AggregateKey(vrf string, p netip.Prefix) string { return vrf + " " + p.Stri
 
 // Names of the policies and sets open-dci renders; they all start with "DCI-".
 const (
+	// FabricInPolicy and FabricOutPolicy filter the sessions to the exits,
+	// which carry all address families.
 	FabricInPolicy  = "DCI-FABRIC-IN"
 	FabricOutPolicy = "DCI-FABRIC-OUT"
-	VPNInPolicy     = "DCI-VPN-IN"
-	VPNOutPolicy    = "DCI-VPN-OUT"
+	// VPNInPolicy and VPNOutPolicy filter the direct sessions to remote gateways.
+	VPNInPolicy  = "DCI-VPN-IN"
+	VPNOutPolicy = "DCI-VPN-OUT"
 	// SelfList matches routes the gateway originates (empty AS path).
 	SelfList = "DCI-SELF"
 	// AnyRTList matches every route with a route target, i.e. EVPN and VPN
 	// routes but no plain unicast ones.
 	AnyRTList = "DCI-ANY-RT"
+	// NetworksList holds the route targets of all networks.
+	NetworksList = "DCI-NETWORKS"
 	// SOOList holds the gateway's site of origin: set on every type-5 route
-	// it announces, refused on everything it receives.
+	// a tenant VRF announces, refused on everything it receives.
 	SOOList = "DCI-SOO"
 	// TransportList holds the transport VRF's route targets.
 	TransportList = "DCI-TRANSPORT"
-	// FromFabricList and FromVPNList mark where a route entered the gateway.
-	// Routes only cross from one side to the other: never back out where
-	// they came from (e.g. from one exit to the other).
+	// FromFabricList marks what a tenant VRF exports into the VPN: the exits
+	// get only that, never a VPN route another exit sent (no transit).
 	FromFabricList = "DCI-FROM-FABRIC"
-	FromVPNList    = "DCI-FROM-VPN"
+	// FromVPNList marks what a tenant VRF imported from the VPN (for status).
+	FromVPNList = "DCI-FROM-VPN"
 	// DefaultSet matches the default routes.
 	DefaultSet = "DCI-DEFAULT"
 )
+
+// The policies of a tenant VRF: what it imports from the VPN, exports into it
+// (the allowlist) and announces to the fabric as type-5.
+func ImportPolicy(vrf string) string    { return "DCI-IMPORT-" + vrf }
+func ExportPolicy(vrf string) string    { return "DCI-EXPORT-" + vrf }
+func AdvertisePolicy(vrf string) string { return "DCI-ADV-" + vrf }
 
 // FromVPN and FromFabric are the large communities of FromVPNList and
 // FromFabricList.
 func FromVPN(asn uint32) string    { return fmt.Sprintf("%d:0:2", asn) }
 func FromFabric(asn uint32) string { return fmt.Sprintf("%d:0:3", asn) }
 
-// NetworkSet is the prefix-set of a network's allowlist and the
-// ext-community-set of its route target.
+// NetworkSet is the prefix-set of a network's allowlist.
 func NetworkSet(vrf string) string { return "DCI-" + vrf }
 
 // DefaultImportLocalPref puts an imported default route behind one from the
@@ -108,33 +121,6 @@ func RouterMAC(routerID string) string {
 	return fmt.Sprintf("02:dc:%02x:%02x:%02x:%02x", a[0], a[1], a[2], a[3])
 }
 
-// firstTenantEntry: the policies' fixed entries come before all tenants'.
-const firstTenantEntry = 1000
-
-// entryNumbers numbers the tenants' policy entries by content, not by
-// position: adding or removing a network never renumbers the others, so a
-// change only touches the lines of its own network. The entries only permit
-// and are mutually exclusive (route target), so their order doesn't matter.
-// On a collision, the entries are served in sorted order and probe upwards.
-func entryNumbers(keys []string) map[string]uint32 {
-	const span = 1<<32 - 1 - firstTenantEntry
-	sorted := slices.Clone(keys)
-	slices.Sort(sorted)
-	used := map[uint32]bool{}
-	out := map[string]uint32{}
-	for _, k := range slices.Compact(sorted) {
-		h := fnv.New32a()
-		h.Write([]byte(k))
-		n := h.Sum32() % span
-		for used[n] {
-			n = (n + 1) % span
-		}
-		used[n] = true
-		out[k] = firstTenantEntry + n
-	}
-	return out
-}
-
 // Render returns the configuration open-dci adds for cfg, one line per leaf.
 func Render(cfg *config.Config, id Identity) ([]string, error) {
 	if id.ASN == 0 || id.RouterID == "" {
@@ -147,19 +133,26 @@ func Render(cfg *config.Config, id Identity) ([]string, error) {
 	r := &renderer{cfg: cfg, id: id}
 	r.sets(soo)
 	r.fabricPolicies()
-	r.vpnPolicies()
+	if slices.ContainsFunc(cfg.Peers, func(p config.Peer) bool { return p.Interface == "" }) {
+		r.vpnPolicies()
+	}
 	r.set("segment-routing locator %s prefix %s", config.LocatorName, cfg.Gateway.Locator)
 	for _, n := range cfg.Networks {
+		r.vrfPolicies(n)
 		r.network(n)
 	}
 	r.transport()
 	r.peers()
-	// Announce changes at once (default: every 30 s). It has to be set in the
-	// commit that creates the peers: zebra-rs gives the value to the peers that
-	// exist then, new ones start with the default, and the VPN families ignore a
-	// neighbor's own advertisement-interval. So it doesn't belong in the base config.
+	// Announce changes at once (default: every 30 s). It has to be set after
+	// the peers exist: zebra-rs gives the value to those, new ones start with
+	// the default, and the VPN families ignore a neighbor's own
+	// advertisement-interval. So it doesn't belong in the base config.
 	r.set("router bgp timer adv-interval ebgp 0")
 	for _, g := range id.FabricGroups {
+		if slices.ContainsFunc(cfg.Peers, func(p config.Peer) bool { return p.Interface != "" && id.Interfaces[p.Interface] == g }) {
+			r.set("router bgp neighbor-group %s afi-safi vpnv4 enabled true", g)
+			r.set("router bgp neighbor-group %s afi-safi vpnv6 enabled true", g)
+		}
 		r.set("router bgp neighbor-group %s policy in %s", g, FabricInPolicy)
 		r.set("router bgp neighbor-group %s policy out %s", g, FabricOutPolicy)
 	}
@@ -185,10 +178,13 @@ func (r *renderer) sets(soo string) {
 	}
 	r.set("large-community-set %s members %s", FromFabricList, FromFabric(r.id.ASN))
 	r.set("large-community-set %s members %s", FromVPNList, FromVPN(r.id.ASN))
-	needDefault := false
+	needDefault, rts := false, map[string]bool{}
 	for _, n := range r.cfg.Networks {
 		name := NetworkSet(n.VRF)
-		r.set("ext-community-set %s members rt:%s", name, n.RouteTarget)
+		if !rts[n.RouteTarget] {
+			rts[n.RouteTarget] = true
+			r.set("ext-community-set %s members rt:%s", NetworksList, n.RouteTarget)
+		}
 		v4, v6 := n.PrefixRules()
 		for _, p := range append(v4, v6...) {
 			r.prefix(name, p)
@@ -216,21 +212,23 @@ func (r *renderer) prefix(set string, p config.PrefixRule) {
 	}
 }
 
-// fabricPolicies filter the sessions into the fabric, all address families at
-// once (a neighbor-group has one policy per direction). An EVPN route is told
-// from a unicast one by its route target: zebra-rs skips "match prefix-set"
-// on EVPN routes and "match evpn" on unicast ones, and an entry with a skipped
-// match applies to everything.
+// fabricPolicies filter the sessions to the exits, all address families at
+// once (a neighbor-group has one policy per direction). They only decide what
+// may cross the session; the allowlists are the tenant VRFs' own policies.
 func (r *renderer) fabricPolicies() {
 	in := func(format string, a ...any) { r.set("policy "+FabricInPolicy+" entry "+format, a...) }
 	// what a gateway of this partition announced stays out
 	in("10 match ext-community %s", SOOList)
 	in("10 action deny")
-	in("20 match ext-community %s", AnyRTList)
-	in("20 set large-community name %s", FromFabricList)
-	in("20 set large-community additive")
-	in("20 action permit")
-	in("30 action permit")
+	for i, t := range []string{"macip", "multicast", "prefix"} {
+		in("%d match evpn route-type %s", 20+i, t)
+		in("%d action permit", 20+i)
+	}
+	r.acceptVPN(FabricInPolicy)
+	// other VPN and EVPN routes
+	in("40 match ext-community %s", AnyRTList)
+	in("40 action deny")
+	in("50 action permit")
 
 	out := func(format string, a ...any) { r.set("policy "+FabricOutPolicy+" entry "+format, a...) }
 	if len(r.id.TransportRTs) > 0 {
@@ -239,75 +237,81 @@ func (r *renderer) fabricPolicies() {
 		out("10 match ext-community %s", TransportList)
 		out("10 action permit")
 	}
-	// no transit: what came from the fabric doesn't go back into it
-	out("20 match large-community %s", FromFabricList)
-	out("20 action deny")
-	// the own aggregates (the fabric has the host routes) and type-3 routes
-	out("30 match as-path %s", SelfList)
-	out("30 match ext-community %s", AnyRTList)
-	out("30 action deny")
-	// VTEP, locator and loopback
-	out("40 match as-path %s", SelfList)
-	out("40 action permit")
-	// an entry of its own: zebra-rs can't delete anything below "entry N set",
-	// so entry 50 couldn't lose its set lines for a drain
+	// an entry of its own: zebra-rs can't delete anything below "entry N set"
 	if r.id.Drain {
-		out("45 match ext-community %s", AnyRTList)
-		out("45 action deny")
+		out("20 match evpn route-type prefix")
+		out("20 action deny")
 	}
-	// the other partitions' routes, as type-5
+	// the other partitions' routes, as the tenant VRFs announce them
+	out("30 match evpn route-type prefix")
+	out("30 match ext-community %s", SOOList)
+	out("30 action permit")
+	r.sendVPN(FabricOutPolicy)
+	// no transit of anything else, and no type-3 routes
 	out("50 match ext-community %s", AnyRTList)
-	out("50 set ext-community name %s", SOOList)
-	out("50 set ext-community additive")
-	out("50 set large-community name %s", FromVPNList)
-	out("50 set large-community delete")
-	out("50 action permit")
+	out("50 action deny")
+	// VTEP, locator and loopback
+	out("60 match as-path %s", SelfList)
+	out("60 action permit")
 }
 
-// vpnPolicies are the allowlists: a VPN route is only accepted or announced
-// if a network's route target and prefixes match. Everything else is denied
-// by the end of the policy.
+// acceptVPN lets in the VPN routes of the networks. The mark of FromFabricList
+// is the gateway's own: a received one must not get past sendVPN.
+func (r *renderer) acceptVPN(policy string) {
+	r.set("policy %s entry 30 match ext-community %s", policy, NetworksList)
+	r.set("policy %s entry 30 set large-community name %s", policy, FromFabricList)
+	r.set("policy %s entry 30 set large-community delete", policy)
+	r.set("policy %s entry 30 action permit", policy)
+}
+
+// sendVPN lets out what the tenant VRFs exported.
+func (r *renderer) sendVPN(policy string) {
+	r.set("policy %s entry 40 match large-community %s", policy, FromFabricList)
+	r.set("policy %s entry 40 set large-community name %s", policy, FromFabricList)
+	r.set("policy %s entry 40 set large-community delete", policy)
+	r.set("policy %s entry 40 action permit", policy)
+}
+
+// vpnPolicies filter the direct sessions to remote gateways.
 func (r *renderer) vpnPolicies() {
-	for _, p := range []string{VPNInPolicy, VPNOutPolicy} {
-		r.set("policy %s entry 10 match ext-community %s", p, SOOList)
-		r.set("policy %s entry 10 action deny", p)
-	}
-	r.set("policy %s entry 20 match large-community %s", VPNOutPolicy, FromVPNList)
-	r.set("policy %s entry 20 action deny", VPNOutPolicy)
-	var keys []string
-	for _, n := range r.cfg.Networks {
-		keys = append(keys, n.VRF, n.VRF+" default")
-	}
-	numbers := entryNumbers(keys)
-	for _, n := range r.cfg.Networks {
-		r.vpnIn(numbers[n.VRF], n, NetworkSet(n.VRF))
-		r.vpnOut(numbers[n.VRF], n, NetworkSet(n.VRF))
-		switch nr := numbers[n.VRF+" default"]; n.DefaultRoute {
-		case config.DefaultImport:
-			r.vpnIn(nr, n, DefaultSet)
-			r.set("policy %s entry %d set local-preference set %d", VPNInPolicy, nr, DefaultImportLocalPref)
-		case config.DefaultExport:
-			r.vpnOut(nr, n, DefaultSet)
-		}
-	}
+	r.set("policy %s entry 10 match ext-community %s", VPNInPolicy, SOOList)
+	r.set("policy %s entry 10 action deny", VPNInPolicy)
+	r.acceptVPN(VPNInPolicy)
+	r.sendVPN(VPNOutPolicy)
 }
 
-func (r *renderer) vpnIn(nr uint32, n config.Network, prefixes string) {
-	e := fmt.Sprintf("policy %s entry %d ", VPNInPolicy, nr)
-	r.set("%smatch ext-community %s", e, NetworkSet(n.VRF))
-	r.set("%smatch prefix-set %s", e, prefixes)
-	r.set("%sset large-community name %s", e, FromVPNList)
-	r.set("%sset large-community additive", e)
-	r.set("%saction permit", e)
-}
-
-func (r *renderer) vpnOut(nr uint32, n config.Network, prefixes string) {
-	e := fmt.Sprintf("policy %s entry %d ", VPNOutPolicy, nr)
-	r.set("%smatch ext-community %s", e, NetworkSet(n.VRF))
-	r.set("%smatch prefix-set %s", e, prefixes)
-	r.set("%sset large-community name %s", e, FromFabricList)
-	r.set("%sset large-community delete", e)
-	r.set("%saction permit", e)
+// vrfPolicies are a tenant VRF's own policies. Everything they don't permit is
+// denied by their end.
+func (r *renderer) vrfPolicies(n config.Network) {
+	vpn := func(policy string, nr int, prefixes, mark string) {
+		r.set("policy %s entry %d match prefix-set %s", policy, nr, prefixes)
+		r.set("policy %s entry %d set large-community name %s", policy, nr, mark)
+		r.set("policy %s entry %d set large-community additive", policy, nr)
+		r.set("policy %s entry %d action permit", policy, nr)
+	}
+	in, out, adv := ImportPolicy(n.VRF), ExportPolicy(n.VRF), AdvertisePolicy(n.VRF)
+	vpn(in, 20, NetworkSet(n.VRF), FromVPNList)
+	// a remote partition's route that came back through the own fabric
+	r.set("policy %s entry 10 match ext-community %s", out, SOOList)
+	r.set("policy %s entry 10 action deny", out)
+	vpn(out, 20, NetworkSet(n.VRF), FromFabricList)
+	switch n.DefaultRoute {
+	case config.DefaultImport:
+		vpn(in, 30, DefaultSet, FromVPNList)
+		r.set("policy %s entry 30 set local-preference set %d", in, DefaultImportLocalPref)
+	case config.DefaultExport:
+		vpn(out, 30, DefaultSet, FromFabricList)
+	}
+	// the own aggregates stay out of the fabric, it has the host routes
+	r.set("policy %s entry 10 match as-path %s", adv, SelfList)
+	r.set("policy %s entry 10 action deny", adv)
+	// the site of origin replaces the communities the route brought along (its
+	// DCI route target, the source partition's ones); zebra-rs adds the route
+	// target of the fabric afterwards
+	r.set("policy %s entry 20 set ext-community name %s", adv, SOOList)
+	r.set("policy %s entry 20 set large-community name %s", adv, FromVPNList)
+	r.set("policy %s entry 20 set large-community delete", adv)
+	r.set("policy %s entry 20 action permit", adv)
 }
 
 func (r *renderer) network(n config.Network) {
@@ -328,16 +332,18 @@ func (r *renderer) network(n config.Network) {
 	r.set("%sencapsulation srv6", v)
 	r.set("%ssegment-routing srv6 function %d", v, n.SID)
 	r.set("%sgateway-pe true", v)
-	r.set("%sevpn l3vni %d", v, n.VNI)
-	r.set("%sevpn router-mac %s", v, RouterMAC(r.id.RouterID))
-	r.set("%sevpn advertise-ipv4 true", v)
-	r.set("%sevpn advertise-ipv6 true", v)
+	r.set("%safi-safi evpn l3vni %d", v, n.VNI)
+	r.set("%safi-safi evpn router-mac %s", v, RouterMAC(r.id.RouterID))
+	r.set("%safi-safi evpn advertise-ipv4 true", v)
+	r.set("%safi-safi evpn advertise-ipv6 true", v)
+	r.set("%safi-safi evpn policy export %s", v, AdvertisePolicy(n.VRF))
 	v4, v6 := n.AggregatePrefixes()
 	for _, f := range []struct {
 		af string
 		ps []netip.Prefix
 	}{{"ipv4", v4}, {"ipv6", v6}} {
-		r.set("%safi-safi %s", v, f.af)
+		r.set("%safi-safi %s policy import %s", v, f.af, ImportPolicy(n.VRF))
+		r.set("%safi-safi %s policy export %s", v, f.af, ExportPolicy(n.VRF))
 		for _, p := range f.ps {
 			if r.id.Aggregates[AggregateKey(n.VRF, p)] {
 				r.set("%safi-safi %s network %s", v, f.af, p)
@@ -363,19 +369,31 @@ func (r *renderer) transport() {
 	if r.cfg.Transport.InVRF() {
 		at += " vrf " + r.cfg.Transport.VRF
 	}
-	r.set("%s afi-safi ipv6 network %s", at, gw.Locator)
+	networks := []string{gw.Locator}
 	if gw.Anycast() {
-		r.set("%s afi-safi ipv6 network %s/128", at, gw.Loopback())
+		networks = append(networks, gw.Loopback().String()+"/128")
+	}
+	for _, n := range networks {
+		r.set("%s afi-safi ipv6 network %s", at, n)
+		if !r.cfg.Transport.InVRF() {
+			// zebra-rs holds the prefix back until a session has delivered
+			// its EVPN routes (End-of-RIB), and withdraws it at once when
+			// none is left. Not available for the networks of a VRF.
+			r.set("%s afi-safi ipv6 network %s wait-for evpn", at, n)
+		}
 	}
 }
 
-// peers are the VPN sessions, between loopbacks: zebra-rs has one policy for all
-// address families of an unnumbered session.
+// peers are the direct VPN sessions to remote gateways, between loopbacks. The
+// ones to the exits (peers[].interface) are the base config's.
 func (r *renderer) peers() {
 	for _, p := range r.cfg.Peers {
+		if p.Interface != "" {
+			continue
+		}
 		n := fmt.Sprintf("router bgp neighbor %s ", p.Address)
 		r.set("%sremote-as %d", n, p.ASN)
-		r.set("%supdate-source %s", n, r.cfg.Gateway.VPNSourceAddr())
+		r.set("%supdate-source %s", n, r.cfg.Gateway.Loopback())
 		if p.ASN != r.id.ASN {
 			r.set("%sebgp-multihop 16", n)
 		}

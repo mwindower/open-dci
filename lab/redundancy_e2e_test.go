@@ -74,10 +74,9 @@ func TestGatewaysPeerWithTheirExit(t *testing.T) {
 	for _, g := range gateways {
 		t.Run(g.name, func(t *testing.T) {
 			t.Parallel()
-			p := g.name[3:4]
 			waitFor(t, converge, func() error {
 				peers, err := lab.ZebraVPNPeers(g.name)
-				if err != nil || len(peers) != 2 || peers["2001:db8:e::"+p+"1"] != "Established" || peers["2001:db8:e::"+p+"2"] != "Established" {
+				if err != nil || len(peers) != 2 || peers["uplink0"] != "Established" || peers["uplink1"] != "Established" {
 					return fmt.Errorf("want exactly the two exit sessions (Established), got %v %v", peers, err)
 				}
 				return nil
@@ -248,7 +247,7 @@ func TestExitLadder(t *testing.T) {
 			}
 		}
 		for i, n := range []string{"1", "2"} {
-			cases = append(cases, exitCase{"exit-" + p + n, append([]string{"2001:db8:e::" + p + "11", "2001:db8:e::" + p + "12"}, others...), all[p][1-i]})
+			cases = append(cases, exitCase{"exit-" + p + n, append([]string{"swp3", "swp4"}, others...), all[p][1-i]})
 		}
 	}
 	for _, c := range cases {

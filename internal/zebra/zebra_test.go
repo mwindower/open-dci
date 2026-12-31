@@ -27,11 +27,11 @@ func active(keys ...string) map[string]bool {
 func ids() map[string]Identity {
 	return map[string]Identity{
 		// transport in a DCI network
-		"gw-a1": {ASN: 4200000016, RouterID: "10.0.0.16", FabricGroups: []string{"FABRIC"}, TransportRTs: []string{"59920:104100"},
+		"gw-a1": {ASN: 4200000016, RouterID: "10.0.0.16", FabricGroups: []string{"FABRIC"}, Interfaces: map[string]string{"uplink0": "FABRIC", "uplink1": "FABRIC"}, TransportRTs: []string{"59920:104100"},
 			FabricRTs:  map[uint32][]string{3981: {"59915:3981"}, 3982: {"59915:3982"}},
 			Aggregates: active("vrf3981 10.0.16.0/24", "vrf3981 2001:db8:16::/48", "vrf3982 10.0.17.0/24", "vrf3982 2001:db8:17::/48")},
 		// transport in the default VRF
-		"gw-b1": {ASN: 4200000026, RouterID: "10.0.1.16", FabricGroups: []string{"FABRIC"},
+		"gw-b1": {ASN: 4200000026, RouterID: "10.0.1.16", FabricGroups: []string{"FABRIC"}, Interfaces: map[string]string{"uplink0": "FABRIC", "uplink1": "FABRIC"},
 			FabricRTs:  map[uint32][]string{4011: {"59925:4011"}, 4012: {"59925:4012"}},
 			Aggregates: active("vrf4011 10.0.32.0/24", "vrf4011 2001:db8:32::/48", "vrf4012 10.0.33.0/24", "vrf4012 2001:db8:33::/48")},
 	}
@@ -159,15 +159,16 @@ func TestRenderWithholdDrain(t *testing.T) {
 		id.Withhold = true
 		withheld := render(t, cfg, id)
 		gone := Missing(normal, withheld)
-		if len(gone) != 2 || len(grep(gone, "afi-safi ipv6 network fd00:dc1:")) != 2 || len(Missing(withheld, normal)) != 0 {
+		want := map[string]int{"gw-a1": 2, "gw-b1": 4}[node] // with "wait-for evpn" in the default VRF
+		if len(gone) != want || len(grep(gone, "afi-safi ipv6 network fd00:dc1:")) != want || len(Missing(withheld, normal)) != 0 {
 			t.Errorf("%s withheld: gone %q, new %q", node, gone, Missing(withheld, normal))
 		}
 		id.Withhold, id.Drain = false, true
 		drained := render(t, cfg, id)
-		if n := Missing(drained, normal); len(n) != 2 || len(grep(n, "set policy DCI-FABRIC-OUT entry 45 ")) != 2 {
+		if n := Missing(drained, normal); len(n) != 2 || len(grep(n, "set policy DCI-FABRIC-OUT entry 20 ")) != 2 {
 			t.Errorf("%s drained: new %q", node, n)
 		}
-		if len(grep(drained, "fd00:dc1:")) >= len(grep(normal, "fd00:dc1:")) || len(grep(drained, VPNOutPolicy)) != len(grep(normal, VPNOutPolicy)) {
+		if len(grep(drained, "fd00:dc1:")) >= len(grep(normal, "fd00:dc1:")) || len(grep(drained, "DCI-EXPORT-")) != len(grep(normal, "DCI-EXPORT-")) {
 			t.Errorf("%s drained: locator still announced or VPN routes changed", node)
 		}
 	}
@@ -202,7 +203,7 @@ func TestRenderPrefixRules(t *testing.T) {
 }
 
 func TestRenderDefaultRoute(t *testing.T) {
-	for dir, policy := range map[string]string{config.DefaultImport: VPNInPolicy, config.DefaultExport: VPNOutPolicy, "": ""} {
+	for dir, policy := range map[string]string{config.DefaultImport: ImportPolicy("vrf4011"), config.DefaultExport: ExportPolicy("vrf4011"), "": ""} {
 		cfg := labConfig(t, "gw-b1")
 		for i := range cfg.Networks {
 			cfg.Networks[i].DefaultRoute = ""
@@ -225,11 +226,20 @@ func TestRenderDefaultRoute(t *testing.T) {
 	}
 }
 
+// The VPN address families run on the base config's sessions; a direct session
+// to a remote gateway gets a neighbor and policies of its own.
 func TestRenderPeers(t *testing.T) {
-	for node, src := range map[string]string{"gw-a1": "2001:db8:e::a11", "gw-b1": "2001:db8:e::b11"} {
-		if got := grep(render(t, labConfig(t, node), ids()[node]), " update-source "+src); len(got) != 2 {
-			t.Errorf("%s: sessions from %s: %q", node, src, got)
-		}
+	cfg, id := labConfig(t, "gw-b1"), ids()["gw-b1"]
+	out := render(t, cfg, id)
+	const vpn = "set router bgp neighbor-group FABRIC afi-safi vpnv4 enabled true"
+	if !has(out, vpn) || len(grep(out, "router bgp neighbor ")) > 0 || len(grep(out, VPNInPolicy)) > 0 {
+		t.Error("sessions to the exits")
+	}
+	cfg.Peers = []config.Peer{{Address: "fd00:dc1:ff::a1", ASN: 4200000016}}
+	out = render(t, cfg, id)
+	if has(out, vpn) || !has(out, "set router bgp neighbor fd00:dc1:ff::a1 update-source fd00:dc1:ff::b1") ||
+		!has(out, "set router bgp neighbor fd00:dc1:ff::a1 afi-safi vpnv4 policy in "+VPNInPolicy) {
+		t.Error("direct session")
 	}
 }
 
@@ -241,10 +251,6 @@ func TestRenderStable(t *testing.T) {
 	one := render(t, cfg, id)
 	if m := Missing(one, all); len(m) > 0 {
 		t.Fatalf("the second network changes %q", m)
-	}
-	n := entryNumbers([]string{"a", "b", "c", "b"})
-	if len(n) != 3 || n["a"] == n["b"] || n["a"] < firstTenantEntry {
-		t.Fatalf("entry numbers %v", n)
 	}
 }
 
@@ -258,7 +264,7 @@ func TestDiscoverBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	if b.ASN != 4200000026 || b.RouterID != "10.0.1.16" || !b.AdvertiseAllVNI || !b.VRFInstances["vrf4011"] || b.L3VNIs[4011] != "vrf4011" ||
-		!slices.Equal(b.FabricGroups, []string{"FABRIC"}) || !slices.Equal(b.TransportRTs, []string{"59925:4011"}) || !slices.Equal(b.ImportRTs["vrf4011"], []string{"59925:4011"}) {
+		!slices.Equal(b.FabricGroups, []string{"FABRIC"}) || b.Interfaces["uplink0"] != "FABRIC" || !slices.Equal(b.TransportRTs, []string{"59925:4011"}) || !slices.Equal(b.ImportRTs["vrf4011"], []string{"59925:4011"}) {
 		t.Fatalf("base: %+v", b)
 	}
 	if _, err := DiscoverBase([]string{"set router bgp bfd enabled true"}, ""); err == nil {
@@ -276,7 +282,7 @@ func TestRemovals(t *testing.T) {
 		"set policy P entry 1000 match prefix-set A", "set policy P entry 1000 action permit",
 		"set policy P entry 2000 match prefix-set B", "set policy P entry 2000 action permit",
 		"set vrf vrf2 ipv4 route-target import 1:2",
-		"set router bgp vrf vrf2 evpn router-mac 02:00:00:00:00:01",
+		"set router bgp vrf vrf2 afi-safi evpn router-mac 02:00:00:00:00:01",
 		"set router bgp neighbor-group FABRIC policy in OLD",
 		"set gone already",
 	}
@@ -292,8 +298,8 @@ func TestRemovals(t *testing.T) {
 		{"nothing stale", prev, running, nil},
 		{"one network goes: its entry and VRFs, not the policy or the base's group", append(slices.Clone(prev[:2]), prev[6]), running,
 			[]string{"delete policy P entry 2000", "delete router bgp vrf vrf2", "delete vrf vrf2"}},
-		{"a changed value", append(slices.Clone(prev[:5]), "set router bgp vrf vrf2 evpn router-mac 02:00:00:00:00:02", prev[6]), running,
-			[]string{"delete router bgp vrf vrf2 evpn router-mac 02:00:00:00:00:01"}},
+		{"a changed value", append(slices.Clone(prev[:5]), "set router bgp vrf vrf2 afi-safi evpn router-mac 02:00:00:00:00:02", prev[6]), running,
+			[]string{"delete router bgp vrf vrf2 afi-safi evpn router-mac 02:00:00:00:00:01"}},
 		{"a foreign line below keeps the container", append(slices.Clone(prev[:4]), prev[6]), append(slices.Clone(running), "set vrf vrf2 description x"),
 			[]string{"delete router bgp vrf vrf2", "delete vrf vrf2 ipv4 route-target import 1:2"}},
 		{"everything: only the leaf of the base's group", nil, running,

@@ -55,8 +55,8 @@ func screenBase(lines ...string) zebra.Base {
 }
 
 var screenRunning = []string{
-	"set router bgp vrf vrf104100", "set router bgp vrf vrf104100 evpn l3vni 104100",
-	"set router bgp vrf vrf3981", "set router bgp vrf vrf3981 evpn l3vni 3981",
+	"set router bgp vrf vrf104100", "set router bgp vrf vrf104100 afi-safi evpn l3vni 104100",
+	"set router bgp vrf vrf3981", "set router bgp vrf vrf3981 afi-safi evpn l3vni 3981",
 }
 
 func TestZebraConflict(t *testing.T) {

@@ -4,15 +4,13 @@
 gateway:
   locator: fd00:dc1:c::/48        # shared by gw-c1 and gw-c2 (anycast); SIDs fd00:dc1:c:<sid>::
   loopback: fd00:dc1:ff::c1        # this gateway's own address: SRv6 encap source
-  vpnSource: 2001:db8:e::c11      # the VPN sessions' own end (base config): the loopback only
-                                  # takes packets from the SRv6 domain, which the exits aren't in
   locatorBlock: fd00:dc1::/32     # all gateways' locators and loopbacks
   vxlanSources: [10.0.2.0/24]     # partition C's VTEPs (loopbacks): VXLAN from elsewhere is dropped
 # no transport.vrf: open-dci announces locator and loopback to the default BGP
 # instance's IPv6 peers (exit-c1/exit-c2)
-peers:                           # VPN sessions to both exits' loopbacks (next to the base
-  - {address: "2001:db8:e::c1", asn: 4200000034}   # config's fabric sessions: zebra-rs has only one policy per
-  - {address: "2001:db8:e::c2", asn: 4200000038}   # unnumbered session); the exits relay between the partitions
+peers:                           # VPNv4/v6 on the base config's sessions to the exits,
+  - interface: uplink0            # which relay the VPN routes between the partitions
+  - interface: uplink1
 networks:
   - vrf: vrf5011                  # created by open-dci (kernel table 5011 = the VNI)
     vni: 5011                     # tenant 1's VNI in partition C (as on leaf-c); SID function = VNI

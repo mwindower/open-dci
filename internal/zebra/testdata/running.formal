@@ -154,10 +154,10 @@ set router bgp vrf vrf4011 afi-safi ipv4 network 10.0.32.0/24
 set router bgp vrf vrf4011 afi-safi ipv6
 set router bgp vrf vrf4011 afi-safi ipv6 network 2001:db8:32::/48
 set router bgp vrf vrf4011 encapsulation srv6
-set router bgp vrf vrf4011 evpn advertise-ipv4 true
-set router bgp vrf vrf4011 evpn advertise-ipv6 true
-set router bgp vrf vrf4011 evpn l3vni 4011
-set router bgp vrf vrf4011 evpn router-mac 02:00:00:40:11:01
+set router bgp vrf vrf4011 afi-safi evpn advertise-ipv4 true
+set router bgp vrf vrf4011 afi-safi evpn advertise-ipv6 true
+set router bgp vrf vrf4011 afi-safi evpn l3vni 4011
+set router bgp vrf vrf4011 afi-safi evpn router-mac 02:00:00:40:11:01
 set router bgp vrf vrf4011 gateway-pe true
 set router bgp vrf vrf4011 rd 10.0.1.16:4011
 set router bgp vrf vrf4011 segment-routing srv6 function 4011

@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"time"
 )
 
@@ -12,7 +13,8 @@ import (
 // came back). The anycast partner carries the traffic meanwhile.
 
 // readySettle: a session counts as converged this long after it came up. It
-// stands in for End-of-RIB, which zebra-rs doesn't show.
+// stands in for End-of-RIB, which zebra-rs doesn't show. In the default VRF
+// zebra-rs itself waits for it on top ("network ... wait-for evpn").
 const readySettle = 3 * time.Second
 
 // readyPoll is how often Run checks readiness between reconciles, and
@@ -120,4 +122,23 @@ func (g *Gateway) readiness() Readiness {
 	}
 	g.lastReadiness = evpnReady(peers[afEVPN])
 	return g.lastReadiness
+}
+
+// locatorHeld says why zebra-rs holds back the locator open-dci configured
+// ("wait-for evpn"), "" if it doesn't.
+func (g *Gateway) locatorHeld() string {
+	var networks []struct {
+		Prefix    string `json:"prefix"`
+		Announced bool   `json:"announced"`
+		Reason    string `json:"reason"`
+	}
+	if err := g.Zebra.ShowJSON("show bgp network", &networks); err != nil {
+		return ""
+	}
+	for _, n := range networks {
+		if n.Prefix == g.Config.Gateway.Locator && !n.Announced {
+			return cmp.Or(n.Reason, "held back by zebra-rs")
+		}
+	}
+	return ""
 }

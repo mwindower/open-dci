@@ -4,15 +4,13 @@
 gateway:
   locator: fd00:dc1:a::/48        # shared by gw-a1 and gw-a2 (anycast); SIDs fd00:dc1:a:<sid>::
   loopback: fd00:dc1:ff::a1        # this gateway's own address: SRv6 encap source
-  vpnSource: 2001:db8:e::a11      # the VPN sessions' own end (base config): the loopback is
-                                  # only reachable in the DCI network
   locatorBlock: fd00:dc1::/32     # all gateways' locators and loopbacks
   vxlanSources: [10.0.0.0/24]     # partition A's VTEPs (loopbacks): VXLAN from elsewhere is dropped
 transport:
   vrf: vrf104100                  # DCI network (base config) carrying the SRv6 transport
-peers:                           # VPN sessions to both exits' loopbacks (next to the base
-  - {address: "2001:db8:e::a1", asn: 4200000014}   # config's fabric sessions: zebra-rs has only one policy per
-  - {address: "2001:db8:e::a2", asn: 4200000018}   # unnumbered session); the exits relay between the partitions
+peers:                           # VPNv4/v6 on the base config's sessions to the exits,
+  - interface: uplink0            # which relay the VPN routes between the partitions
+  - interface: uplink1
 networks:
   - vrf: vrf3981                  # created by open-dci (kernel table 3981 = the VNI)
     vni: 3981                     # tenant 1's VNI in partition A (as on leaf-a); SID function = VNI

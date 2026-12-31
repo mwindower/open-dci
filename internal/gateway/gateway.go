@@ -336,6 +336,11 @@ func (g *Gateway) identity(base zebra.Base) (zebra.Identity, error) {
 	if len(id.FabricGroups) == 0 {
 		return id, fmt.Errorf("no interface-neighbor in a neighbor-group with the evpn address family: open-dci filters the sessions into the fabric through their group")
 	}
+	for _, p := range g.Config.Peers {
+		if p.Interface != "" && !slices.Contains(id.FabricGroups, id.Interfaces[p.Interface]) {
+			return id, fmt.Errorf("peer %s: no interface-neighbor in a neighbor-group with the evpn address family in the running configuration", p.Interface)
+		}
+	}
 	return id, nil
 }
 

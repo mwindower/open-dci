@@ -87,8 +87,8 @@ func TestMetrics(t *testing.T) {
 					`open_dci_locator_state{state="withdrawn"} 0`,
 					"open_dci_config_missing_lines 0",
 					"open_dci_kernel_vrf_strict_mode 1",
-					`open_dci_peer_established{peer="2001:db8:e::`+gw[3:4]+`1"} 1`,
-					`open_dci_peer_established{peer="2001:db8:e::`+gw[3:4]+`2"} 1`,
+					`open_dci_peer_established{peer="uplink0"} 1`,
+					`open_dci_peer_established{peer="uplink1"} 1`,
 					fmt.Sprintf(`open_dci_network_l3vni_up{vni="%s",vrf="%s"} 1`, m.vni, m.vrf),
 					fmt.Sprintf(`open_dci_network_sid{sid="%s",vrf="%s"} 1`, m.sid, m.vrf),
 				))

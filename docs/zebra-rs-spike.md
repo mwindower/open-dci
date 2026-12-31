@@ -9,7 +9,7 @@ from the config file and tenant 2 through the API. Leaves, spines, exits, core a
 stay on FRR 10.4.1, so the lab also tests the interoperation. It needs workarounds for several
 gaps in zebra-rs (below), one of which costs bandwidth in the recommended mode.
 
-Tested with zebra-rs commit `1211b10` (31 December 2026), built from source
+Tested with zebra-rs commit `4024719` (31 December 2026), built from source
 (`make zebra-image`); the last nightly package checked was older than it. Upstream has no `Cargo.lock`, so a rebuild may pick up
 other dependency versions.
 
@@ -17,23 +17,26 @@ other dependency versions.
 
 - **e2e tests:** 51 of 51 pass from a clean deploy. The tests that query a gateway's routing
   daemon were ported; what they no longer check is listed under [Tests](#tests).
-- **Failures under load** (`make lab-perf`, one run; the gray failure is from separate runs),
-  against the FRR numbers in
+- **Failures under load** (`make lab-perf`, one run), against the FRR numbers in
   [Failure measurements](performance.md):
 
   | Failure | zebra-rs: loss on failure / return | FRR 10.4.1 |
   |---|---|---|
   | gateway, link | 0.22 s / 0 s | 0.26 s / 0 s |
-  | gateway, hung | 1.04 s / 0 s | 1.0 s / 0 s |
+  | gateway, hung | 0.96 s / 0 s | 1.0 s / 0 s |
   | gateway, drained | 0 s / 0 s | 0 s / 0 s |
-  | gateway, gray failure | 2.6–3.8 s / 0 s | 2.8 s / 0 s |
-  | exit, link | 0.16 s / 0.02 s | 0.18 s / 0 s |
-  | exit, hung | 0.88 s / 0.02 s | 0.9 s / 0 s |
+  | gateway, gray failure | 3.8 s / 0 s | 2.8 s / 0 s |
+  | exit, link (repeated) | 0.16 s / 0.02 s | 0.18 s / 0 s |
+  | exit, hung | 0.86 s / 0.02 s | 0.9 s / 0 s |
 
-  The longest TCP stall was 1.2 s (hung gateway, hung exit). In the other gateway rows no TCP
-  stream crossed the failing gateway. ECMP decides that per run: in one full run no measured
-  flow crossed it in the gray failure, which then showed no loss.
-- **Convergence:** a tenant prefix that goes or comes in partition A is gone from or present
+  The longest TCP stall was 1.2 s (hung exit). In the gateway rows no TCP stream crossed the
+  failing gateway; ECMP decides that per run.
+
+  Twice in several runs, all flows of the lab stopped at the same moment (5.5 s and 9.8 s): BFD
+  went down on every gateway in all partitions within milliseconds, in the second case also
+  between the core and the exits, which run FRR. That points to a stall of the machine running
+  the lab. The runs were repeated and not counted.
+- **Convergence** (measured with `e0f4d6c`): a tenant prefix that goes or comes in partition A is gone from or present
   in partition B after about 2 s or 4 s.
 - **Restart:** after a crash (`SIGKILL`) or a stop (`SIGTERM`) of zebra-rs the gateway comes
   back by itself (`TestRoutingDaemonRestart`).
@@ -56,58 +59,64 @@ other dependency versions.
 | Gap | Consequence |
 |---|---|
 | No ECMP inside a VRF (`maximum-paths` only exists in the default instance) | **DCI-network mode sends all transport traffic through one exit**, the other one is only a standby. No workaround. The default-VRF mode uses both exits. |
-| One policy per direction for all address families on an unnumbered session (at first: no SRv6 VPN routes at all) | Separate multihop sessions to the exits' loopbacks; the exits' config changes, too. |
 | No maximum-prefix for VPNv4/v6 | `peers[].maxPrefixes` is gone. An exit can flood a gateway with routes that match a network's route target and allowlist. |
-| Policies per session, not per VRF | One policy per direction with an entry per network. Marks (large communities `ASN:0:2`, `ASN:0:3`) tell VPN from fabric routes. |
 | Imports EVPN routes by the exact route target; FRR also matches the VNI alone | open-dci learns the fabric's route targets from the EVPN table and configures them (`internal/gateway/fabric.go`). |
-| The global `adv-interval` only reaches peers that exist when it is set, and the VPN families ignore a neighbor's own one | VPN updates waited up to 30 s. open-dci sets the timer in the commit that creates its peers; the base config must not. According to the source, a peer added later keeps the 30 s until zebra-rs restarts. |
+| The global `adv-interval` only reaches peers that exist when it is set, and the VPN families ignore a neighbor's own one | VPN updates waited up to 30 s. open-dci sets the timer once the sessions exist; the base config must not. According to the source, a peer added later keeps the 30 s until zebra-rs restarts. |
 | Never sets the SRv6 encapsulation source | open-dci sets it (`internal/kernel/seg6.go`). |
-| End-of-RIB isn't visible | The locator gate waits until an EVPN session has been up for 3 s, a guess instead of a signal. |
+| `wait-for evpn` (announce a prefix only after End-of-RIB) doesn't exist for the networks of a VRF | In DCI-network mode the locator gate still waits until an EVPN session has been up for 3 s, a guess instead of a signal. |
 | A static route can't use a link-local next hop on a given interface | The routes across the transport veth are kernel routes of open-dci (protocol 157). |
 | `set` leaves of a policy entry can't be deleted | open-dci only adds and removes whole entries. |
 | `vtyctl apply` exits with 0 when zebra-rs rejects the change | open-dci checks the output. |
 | No VLAN-aware bridges for L3VNIs | The base config's DCI network needs a bridge of its own. |
 | BFD timers are fixed (300 ms × 3) | Fine for the lab. |
 
-Two more findings are independent of zebra-rs:
-
-- A VPN session can't end at the gateway loopback if the exit's address is outside
-  `locatorBlock`: the ingress filter drops it. Hence `gateway.vpnSource`.
-- The Go netlink package doesn't decode SRv6 encapsulation in multipath routes, so the health
-  check didn't see the SIDs of ECMP routes. `internal/kernel/routes.go` decodes them itself.
+Independent of zebra-rs: the Go netlink package doesn't decode SRv6 encapsulation in multipath
+routes, so the health check didn't see the SIDs of ECMP routes. `internal/kernel/routes.go`
+decodes them itself.
 
 ## Upstream since the first version
 
-The spike started on `e0f4d6c`. What came after it, up to `1211b10`:
+The spike started on `e0f4d6c`. zebra-rs has since implemented the six steps its maintainer
+planned in [discussion 2976](https://github.com/zebra-rs/zebra-rs/discussions/2976). What
+open-dci uses of it:
 
-- [#2989](https://github.com/zebra-rs/zebra-rs/pull/2989) fixes a **tenant isolation bug**: when
-  a network moved to another route target, the remote gateways kept its route in the VRF of the
-  old group, also in the kernel. `TestRouteTargetChange` fails on `e0f4d6c` and passes on
-  `1211b10`. Don't use an older version.
-- [#2990](https://github.com/zebra-rs/zebra-rs/pull/2990): a VRF keeps a route when one of its
-  paths loses its next hop. No difference was measured in the lab.
-- [#2988](https://github.com/zebra-rs/zebra-rs/pull/2988): a released SID isn't given to another
-  VRF for 120 s. A network that takes over such a SID has another one until then, possibly not
-  the same on both gateways of a pair. Not tested.
-- [#2987](https://github.com/zebra-rs/zebra-rs/pull/2987): SRv6 VPN routes over unnumbered
-  sessions. Not used yet: such a session has one policy per direction for all address families,
-  and open-dci needs different ones for the fabric and the VPN. The lab keeps the sessions
-  between loopbacks and `vpnSource`.
+- **VPN routes on the unnumbered sessions**
+  ([#2987](https://github.com/zebra-rs/zebra-rs/pull/2987),
+  [#2994](https://github.com/zebra-rs/zebra-rs/pull/2994)): the separate sessions between
+  loopbacks and `gateway.vpnSource` are gone, `peers[].interface` is back, and the exits run the
+  same FRR config as on `main`.
+- **Policies per VRF** ([#2991](https://github.com/zebra-rs/zebra-rs/pull/2991)): each tenant VRF
+  has its own import, export and type-5 policy with its allowlist. The two policies of the
+  session only decide which kinds of routes may cross it
+  ([#2995](https://github.com/zebra-rs/zebra-rs/pull/2995) made `match evpn` usable there). The
+  type-5 routes no longer carry the route targets of the DCI or of the source partition.
+- **`wait-for evpn`** ([#2996](https://github.com/zebra-rs/zebra-rs/pull/2996)): in the default
+  VRF zebra-rs holds the locator back until End-of-RIB and withdraws it at once when no EVPN
+  session is left. open-dci's own gate stays in front of it, because the gateway first has to
+  learn the fabric's route targets.
+- **Tenant isolation** ([#2989](https://github.com/zebra-rs/zebra-rs/pull/2989)): when a network
+  moved to another route target, the remote gateways kept its route in the VRF of the old group,
+  also in the kernel. `TestRouteTargetChange` fails on `e0f4d6c` and passes since `1211b10`.
+  Don't use an older version.
 
-The other gaps above are unchanged.
+Not used or not tested:
+
+- **D-PATH** (RFC 10039, [#2999](https://github.com/zebra-rs/zebra-rs/pull/2999)) could replace the
+  site of origin for loop prevention, but only if all gateways of a partition run zebra-rs. The
+  gateways of a pair share their ASN and refuse each other's routes by the AS path anyway.
+- A released SID isn't given to another VRF for 120 s
+  ([#2988](https://github.com/zebra-rs/zebra-rs/pull/2988)). A network that takes over such a SID
+  has another one until then, possibly not the same on both gateways of a pair. Not tested.
 
 ## Changes to the configuration
 
-- `peers[]` has only `address` (IPv6) and `asn`; `interface` and `maxPrefixes` are gone.
-- `gateway.vpnSource` is new: the gateway's end of the VPN sessions, an address of the base
-  config that the exits reach in their default VRF.
+- `peers[].maxPrefixes` is gone.
 - `networks[].sid` ends at 57343 (`0xdfff`).
 - `--vtyctl` replaces `--vtysh`, and the metrics `open_dci_config_*` replace `open_dci_frr_*`.
 
 ## Tests
 
-`TestRouteTargetChange` is new (see above); FRR on `main` hasn't been checked for the same
-problem. Removed or changed in substance:
+`TestRouteTargetChange` is new (see above); FRR 10.4.1 on `main` passes it. Removed or changed in substance:
 
 - `TestMaxPrefixes` is gone, as the feature is.
 - `TestRecoversFromNoBestPath` became `TestReloadDuringApply`: same race, no recovery to test.
@@ -120,7 +129,7 @@ problem. Removed or changed in substance:
 - Only the lab: no real hardware, no scale test (number of VRFs and routes), no long run.
 - Release image (`Dockerfile`), systemd unit, CI workflow, the website and the other files in
   `docs/` still describe FRR.
-- None of the gaps has been reported to zebra-rs.
+- The remaining gaps haven't been reported to zebra-rs.
 - zebra-rs is AGPL-3.0 (open-dci: MIT). open-dci runs it as a separate program.
 
 ## Assessment

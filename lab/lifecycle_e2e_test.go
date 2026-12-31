@@ -26,7 +26,7 @@ func TestRemovesProvisionedNetwork(t *testing.T) {
 			t.Fatalf("%s was not provisioned: %v", dev, err)
 		}
 	}
-	if out, _ := lab.ZebraConfig(node); !containsAll(out, "router bgp vrf vrf"+vni+" evpn l3vni "+vni, "vrf vrf"+vni+" ipv4 route-target import 65535:1099") {
+	if out, _ := lab.ZebraConfig(node); !containsAll(out, "router bgp vrf vrf"+vni+" afi-safi evpn l3vni "+vni, "vrf vrf"+vni+" ipv4 route-target import 65535:1099") {
 		t.Fatalf("extra network was not applied:\n%s", out)
 	}
 	waitFor(t, heal, func() error {

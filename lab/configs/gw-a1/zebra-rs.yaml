@@ -31,8 +31,9 @@ policy:
 router:
   bgp:
     global: {as: 4200000016, router-id: 10.0.0.16}
-    # no "timer adv-interval" here: open-dci sets it together with its peers, as
-    # zebra-rs only passes it on to peers that already exist
+    # no "timer adv-interval" here: open-dci sets it once the sessions exist, as
+    # zebra-rs only passes it on to those. open-dci also activates the VPN address
+    # families in the group.
     # BFD: detects a neighbour that stops forwarding while its link stays up (hung
     # node, one-way link) in 3 x 300 ms (fixed) instead of the hold time
     bfd: {enabled: true}
@@ -41,7 +42,6 @@ router:
       policy: {out: only-self-out}
       afi-safi:
       - {name: ipv4, enabled: true}
-      - {name: ipv6, enabled: true}   # only for the VPN sessions' ends (vpnSource, exit loopbacks)
       - {name: evpn, enabled: true}
     interface-neighbor:
     - {interface: uplink0, neighbor-group: FABRIC, remote-as: external, timers: {hold-time: 9}}
@@ -51,10 +51,6 @@ router:
       maximum-paths: 8
       bestpath: {as-path: {multipath-relax: true}}
       network: [{prefix: 10.0.0.16/32}]   # the VTEP
-    - name: ipv6
-      maximum-paths: 8
-      bestpath: {as-path: {multipath-relax: true}}
-      network: [{prefix: "2001:db8:e::a11/128"}]
     # required for the L3VNIs open-dci provisions
     - {name: evpn, advertise-all-vni: true, kernel-route-exchange: true, encapsulation: vxlan, vtep-source: 10.0.0.16}
 
@@ -62,9 +58,9 @@ router:
     - name: vrf104100                # to the exits; open-dci adds the locator and the loopback
       rd: 10.0.0.16:1001
       encapsulation: vxlan
-      evpn: {l3vni: 104100, router-mac: "02:dc:01:00:00:10", advertise-ipv6: true}
       afi-safi:
         ipv6: {}
+        evpn: {l3vni: 104100, router-mac: "02:dc:01:00:00:10", advertise-ipv6: true}
 
     # BMP: report the VPN and EVPN routes to the monitoring station on the core
     # (its fixed address on the management network, see topology.clab.yml), as

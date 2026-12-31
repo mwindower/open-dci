@@ -66,11 +66,6 @@ type Gateway struct {
 	// (<locator>::1; function 0 is never used for SIDs). Redundant gateways
 	// sharing a locator need a unique one outside of it, inside the block.
 	LoopbackAddress string `json:"loopback,omitempty"`
-	// VPNSource is the gateway's end of the VPN sessions, an IPv6 address of
-	// the base config that the exits reach in their default VRF. Required if a
-	// peer is outside LocatorBlock: the ingress filter only lets the SRv6
-	// domain reach the loopback (the default).
-	VPNSource string `json:"vpnSource,omitempty"`
 	// LocatorBlock contains the locators of all gateways, e.g. fd00:dc1::/32.
 	// Traffic to it is routed into the DCI network.
 	LocatorBlock string `json:"locatorBlock"`
@@ -119,17 +114,17 @@ type Transport struct {
 // InVRF reports whether the transport runs in a (DCI network) VRF.
 func (t Transport) InVRF() bool { return t.VRF != "" }
 
-// Peer is a BGP session between loopbacks that carries the VPN routes: to an
-// exit of the own partition (the exits relay the VPN routes between the
-// partitions) or directly to a remote gateway. It is a session of its own, next
-// to the base config's unnumbered one: zebra-rs has one policy for all address
-// families of an unnumbered session.
+// Peer is a BGP session that carries the VPN routes, in one of two forms:
+//   - Interface: the base config's existing session over that interface, to
+//     the exit; the exits relay the VPN routes between partitions. open-dci
+//     only activates VPNv4/v6 (with its filters) on it.
+//   - Address + ASN: a direct (multihop) session to a remote gateway's
+//     loopback, i.e. a full mesh between the gateways.
 type Peer struct {
-	// Address is the peer's IPv6 loopback; the session's own end is
-	// gateway.vpnSource. Not IPv4: an SRv6 route has an IPv6 next hop, which
-	// FRR only accepts for VPNv4 routes on a session over IPv6.
-	Address string `json:"address"`
-	ASN     uint32 `json:"asn"`
+	Interface string `json:"interface,omitempty"`
+	// Address is the remote gateway's loopback.
+	Address string `json:"address,omitempty"`
+	ASN     uint32 `json:"asn,omitempty"`
 }
 
 type Network struct {
@@ -415,11 +410,6 @@ func (c *Config) Validate() error {
 			fail("gateway.loopback: %s is outside gateway.locatorBlock %s", a, block)
 		}
 	}
-	if c.Gateway.VPNSource != "" {
-		if a, err := netip.ParseAddr(c.Gateway.VPNSource); err != nil || !a.Is6() || a.Zone() != "" || a.Is4In6() {
-			fail("gateway.vpnSource: must be an IPv6 address: %q", c.Gateway.VPNSource)
-		}
-	}
 	if c.Gateway.VTEP != "" {
 		if a, err := netip.ParseAddr(c.Gateway.VTEP); err != nil || !a.Is4() {
 			fail("gateway.vtep: must be an IPv4 address: %q", c.Gateway.VTEP)
@@ -464,7 +454,20 @@ func (c *Config) Validate() error {
 		fail("peers: at least one exit or remote gateway is required")
 	}
 	seenPeer := map[netip.Addr]bool{}
+	seenIf := map[string]bool{}
 	for i, p := range c.Peers {
+		if p.Interface != "" {
+			switch {
+			case p.Address != "" || p.ASN != 0:
+				fail("peers[%d]: either interface (the session to the exit) or address and asn", i)
+			case !ifName.MatchString(p.Interface):
+				fail("peers[%d].interface: invalid interface name %q", i, p.Interface)
+			case seenIf[p.Interface]:
+				fail("peers[%d].interface: %s used twice", i, p.Interface)
+			}
+			seenIf[p.Interface] = true
+			continue
+		}
 		a, err := netip.ParseAddr(p.Address)
 		switch {
 		case err != nil || !a.Is6() || a.Zone() != "" || a.Is4In6():
@@ -473,10 +476,10 @@ func (c *Config) Validate() error {
 			fail("peers[%d].address: duplicate %s", i, a)
 		case loc.IsValid() && loc.Contains(a):
 			fail("peers[%d].address: %s is inside the own locator", i, a)
-		case p.Address == c.Gateway.LoopbackAddress || p.Address == c.Gateway.VPNSource:
-			fail("peers[%d].address: %s is the gateway's own address", i, a)
-		case c.Gateway.VPNSource == "" && block.IsValid() && !block.Contains(a):
-			fail("peers[%d].address: %s is outside gateway.locatorBlock, the ingress filter drops its packets to the loopback: set gateway.vpnSource", i, a)
+		case p.Address == c.Gateway.LoopbackAddress:
+			fail("peers[%d].address: %s is the own loopback", i, a)
+		case block.IsValid() && !block.Contains(a):
+			fail("peers[%d].address: %s is outside gateway.locatorBlock %s (the ingress filter drops its packets)", i, a, block)
 		}
 		seenPeer[a] = true
 		if p.ASN == 0 {
@@ -584,12 +587,12 @@ func (g Gateway) Loopback() netip.Addr {
 	return netip.MustParsePrefix(g.Locator).Masked().Addr().Next()
 }
 
-// VPNSourceAddr is the gateway's end of the VPN sessions.
-func (g Gateway) VPNSourceAddr() netip.Addr {
-	if g.VPNSource != "" {
-		return netip.MustParseAddr(g.VPNSource)
+// Neighbor is the peer's name in zebra-rs: the interface or the address.
+func (p Peer) Neighbor() string {
+	if p.Interface != "" {
+		return p.Interface
 	}
-	return g.Loopback()
+	return p.Address
 }
 
 // Anycast reports whether the loopback lies outside the locator, i.e. the

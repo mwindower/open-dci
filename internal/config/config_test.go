@@ -76,10 +76,9 @@ func TestValidate(t *testing.T) {
 		{"locator host bits", "locator: fd00:dc1:a::/48", "locator: fd00:dc1:a::1/48", "host bits"},
 		{"peer in own locator", `"fd00:dc1:b::1"`, `"fd00:dc1:a::5"`, "inside the own locator"},
 		{"peer over IPv4", `"fd00:dc1:b::1"`, `10.0.0.14`, "must be an IPv6 address"},
-		{"vpn source over IPv4", "locatorBlock: fd00:dc1::/32\n", "locatorBlock: fd00:dc1::/32\n  vpnSource: 10.0.0.16\n", "gateway.vpnSource"},
-		{"peer outside the block", `"fd00:dc1:b::1"`, `"2001:db8:e::a1"`, "set gateway.vpnSource"},
+		{"peer outside the block", `"fd00:dc1:b::1"`, `"2001:db8:e::a1"`, "outside gateway.locatorBlock"},
 		{"peer with zone", `"fd00:dc1:b::1"`, `"fe80::1%uplink0"`, "peers[0].address"},
-		{"peer is the gateway", "locatorBlock: fd00:dc1::/32\n", "locatorBlock: fd00:dc1::/32\n  loopback: fd00:dc1:b::1\n", "own address"},
+		{"peer is the gateway", "locatorBlock: fd00:dc1::/32\n", "locatorBlock: fd00:dc1::/32\n  loopback: fd00:dc1:b::1\n", "own loopback"},
 		{"peer without asn", "asn: 4200000022", "asn: 0", "peers[0].asn"},
 		{"bad route target", `"65535:1001"`, `"65535"`, "routeTarget"},
 		{"route target local part too wide", `"65535:1001"`, `"4200000016:65536"`, "networks[0].routeTarget"},
@@ -108,7 +107,8 @@ func TestValidate(t *testing.T) {
 		{"prefix ge above le", "10.0.16.0/24 le 32", "10.0.16.0/24 ge 30 le 28", "ge must not be larger"},
 		{"prefix garbage", "10.0.16.0/24 le 32", "10.0.16.0/24 lt 32", "want PREFIX"},
 		{"prefix listed twice", `"10.0.16.0/24 le 32"]`, `"10.0.16.0/24 le 32", "10.0.16.0/24  le 32"]`, "listed twice"},
-		{"peer by interface", `{address: "fd00:dc1:b::1", asn: 4200000022}`, `{interface: uplink0}`, "unknown field"},
+		{"peer with interface and address", `{address: "fd00:dc1:b::1", asn: 4200000022}`, `{interface: uplink0, asn: 1}`, "either interface"},
+		{"peer interface twice", `{address: "fd00:dc1:b::1", asn: 4200000022}`, "{interface: uplink0}\n  - {interface: uplink0}", "used twice"},
 		{"sid in zebra-rs's range", "vni: 3981", "vni: 3981, sid: 57344", "networks[0].sid"},
 		{"vni without a possible default sid", "vni: 3981", "vni: 57344", "networks[0].sid: required"},
 		{"vrf named like a provisioned device", "vrf: vrf3981", "vrf: dcibr5", "name of a device open-dci creates"},
@@ -216,13 +216,6 @@ func TestAggregates(t *testing.T) {
 	}
 	if len(v6) != 1 || v6[0].String() != "2001:db8:16::/48" {
 		t.Fatalf("v6 rules: %v", v6)
-	}
-}
-
-func TestMaxPrefixesDefault(t *testing.T) {
-	_, err := Parse([]byte(valid))
-	if err != nil {
-		t.Fatal(err)
 	}
 }
 

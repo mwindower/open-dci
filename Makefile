@@ -50,8 +50,8 @@ lab-image:        ## the lab's node image: FRR plus the tools the e2e tests need
 
 # The gateways' image. The commit has gateway-pe (zebra-rs #2982-#2986), which
 # is newer than the last nightly package. Keep the tag in lab/topology.clab.yml.
-ZEBRA_RS_COMMIT ?= 1211b10b5582db24103d3cd045b5979409d34382
-ZEBRA_IMAGE     := open-dci-lab:zebra-rs-1211b10
+ZEBRA_RS_COMMIT ?= 4024719317c9deb8506ea767aa463de102884899
+ZEBRA_IMAGE     := open-dci-lab:zebra-rs-4024719
 
 zebra-image:      ## the gateways' image: zebra-rs from source (lab/zebra/Dockerfile; ~10 min once, then cached)
 	docker build -q -t $(ZEBRA_IMAGE) --build-arg ZEBRA_RS_COMMIT=$(ZEBRA_RS_COMMIT) lab/zebra
