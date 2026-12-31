@@ -369,8 +369,8 @@ func (r *renderer) transport() {
 	}
 }
 
-// peers are the VPN sessions, between loopbacks: zebra-rs has no VPN address
-// families on unnumbered sessions.
+// peers are the VPN sessions, between loopbacks: zebra-rs has one policy for all
+// address families of an unnumbered session.
 func (r *renderer) peers() {
 	for _, p := range r.cfg.Peers {
 		n := fmt.Sprintf("router bgp neighbor %s ", p.Address)

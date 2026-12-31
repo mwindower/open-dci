@@ -9,28 +9,30 @@ from the config file and tenant 2 through the API. Leaves, spines, exits, core a
 stay on FRR 10.4.1, so the lab also tests the interoperation. It needs workarounds for several
 gaps in zebra-rs (below), one of which costs bandwidth in the recommended mode.
 
-Tested with zebra-rs commit `e0f4d6c`, built from source (`make zebra-image`): `gateway-pe` was
-newer than the last nightly package. Upstream has no `Cargo.lock`, so a rebuild may pick up
+Tested with zebra-rs commit `1211b10` (31 December 2026), built from source
+(`make zebra-image`); the last nightly package checked was older than it. Upstream has no `Cargo.lock`, so a rebuild may pick up
 other dependency versions.
 
 ## Results
 
-- **e2e tests:** 50 of 50 pass from a clean deploy. The tests that query a gateway's routing
+- **e2e tests:** 51 of 51 pass from a clean deploy. The tests that query a gateway's routing
   daemon were ported; what they no longer check is listed under [Tests](#tests).
-- **Failures under load** (`make lab-perf`, one run), against the FRR numbers in
+- **Failures under load** (`make lab-perf`, one run; the gray failure is from separate runs),
+  against the FRR numbers in
   [Failure measurements](performance.md):
 
   | Failure | zebra-rs: loss on failure / return | FRR 10.4.1 |
   |---|---|---|
   | gateway, link | 0.22 s / 0 s | 0.26 s / 0 s |
-  | gateway, hung | 0.88 s / 0 s | 1.0 s / 0 s |
+  | gateway, hung | 1.04 s / 0 s | 1.0 s / 0 s |
   | gateway, drained | 0 s / 0 s | 0 s / 0 s |
-  | gateway, gray failure | 3.7 s / 0 s | 2.8 s / 0 s |
+  | gateway, gray failure | 2.6–3.8 s / 0 s | 2.8 s / 0 s |
   | exit, link | 0.16 s / 0.02 s | 0.18 s / 0 s |
-  | exit, hung | 0.94 s / 0 s | 0.9 s / 0 s |
+  | exit, hung | 0.88 s / 0.02 s | 0.9 s / 0 s |
 
-  In the gateway rows the TCP streams were hashed to the other gateway, so this run says
-  nothing about TCP stalls there.
+  The longest TCP stall was 1.2 s (hung gateway, hung exit). In the other gateway rows no TCP
+  stream crossed the failing gateway. ECMP decides that per run: in one full run no measured
+  flow crossed it in the gray failure, which then showed no loss.
 - **Convergence:** a tenant prefix that goes or comes in partition A is gone from or present
   in partition B after about 2 s or 4 s.
 - **Restart:** after a crash (`SIGKILL`) or a stop (`SIGTERM`) of zebra-rs the gateway comes
@@ -54,7 +56,7 @@ other dependency versions.
 | Gap | Consequence |
 |---|---|
 | No ECMP inside a VRF (`maximum-paths` only exists in the default instance) | **DCI-network mode sends all transport traffic through one exit**, the other one is only a standby. No workaround. The default-VRF mode uses both exits. |
-| No VPN address families on unnumbered sessions | Separate multihop sessions to the exits' loopbacks; the exits' config changes, too. |
+| One policy per direction for all address families on an unnumbered session (at first: no SRv6 VPN routes at all) | Separate multihop sessions to the exits' loopbacks; the exits' config changes, too. |
 | No maximum-prefix for VPNv4/v6 | `peers[].maxPrefixes` is gone. An exit can flood a gateway with routes that match a network's route target and allowlist. |
 | Policies per session, not per VRF | One policy per direction with an entry per network. Marks (large communities `ASN:0:2`, `ASN:0:3`) tell VPN from fabric routes. |
 | Imports EVPN routes by the exact route target; FRR also matches the VNI alone | open-dci learns the fabric's route targets from the EVPN table and configures them (`internal/gateway/fabric.go`). |
@@ -74,6 +76,26 @@ Two more findings are independent of zebra-rs:
 - The Go netlink package doesn't decode SRv6 encapsulation in multipath routes, so the health
   check didn't see the SIDs of ECMP routes. `internal/kernel/routes.go` decodes them itself.
 
+## Upstream since the first version
+
+The spike started on `e0f4d6c`. What came after it, up to `1211b10`:
+
+- [#2989](https://github.com/zebra-rs/zebra-rs/pull/2989) fixes a **tenant isolation bug**: when
+  a network moved to another route target, the remote gateways kept its route in the VRF of the
+  old group, also in the kernel. `TestRouteTargetChange` fails on `e0f4d6c` and passes on
+  `1211b10`. Don't use an older version.
+- [#2990](https://github.com/zebra-rs/zebra-rs/pull/2990): a VRF keeps a route when one of its
+  paths loses its next hop. No difference was measured in the lab.
+- [#2988](https://github.com/zebra-rs/zebra-rs/pull/2988): a released SID isn't given to another
+  VRF for 120 s. A network that takes over such a SID has another one until then, possibly not
+  the same on both gateways of a pair. Not tested.
+- [#2987](https://github.com/zebra-rs/zebra-rs/pull/2987): SRv6 VPN routes over unnumbered
+  sessions. Not used yet: such a session has one policy per direction for all address families,
+  and open-dci needs different ones for the fabric and the VPN. The lab keeps the sessions
+  between loopbacks and `vpnSource`.
+
+The other gaps above are unchanged.
+
 ## Changes to the configuration
 
 - `peers[]` has only `address` (IPv6) and `asn`; `interface` and `maxPrefixes` are gone.
@@ -84,7 +106,8 @@ Two more findings are independent of zebra-rs:
 
 ## Tests
 
-Removed or changed in substance:
+`TestRouteTargetChange` is new (see above); FRR on `main` hasn't been checked for the same
+problem. Removed or changed in substance:
 
 - `TestMaxPrefixes` is gone, as the feature is.
 - `TestRecoversFromNoBestPath` became `TestReloadDuringApply`: same race, no recovery to test.

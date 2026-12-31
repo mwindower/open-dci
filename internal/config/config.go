@@ -122,8 +122,8 @@ func (t Transport) InVRF() bool { return t.VRF != "" }
 // Peer is a BGP session between loopbacks that carries the VPN routes: to an
 // exit of the own partition (the exits relay the VPN routes between the
 // partitions) or directly to a remote gateway. It is a session of its own, next
-// to the base config's unnumbered one: zebra-rs has no VPN address families on
-// unnumbered sessions.
+// to the base config's unnumbered one: zebra-rs has one policy for all address
+// families of an unnumbered session.
 type Peer struct {
 	// Address is the peer's IPv6 loopback; the session's own end is
 	// gateway.vpnSource. Not IPv4: an SRv6 route has an IPv6 next hop, which

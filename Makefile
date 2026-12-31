@@ -50,8 +50,8 @@ lab-image:        ## the lab's node image: FRR plus the tools the e2e tests need
 
 # The gateways' image. The commit has gateway-pe (zebra-rs #2982-#2986), which
 # is newer than the last nightly package. Keep the tag in lab/topology.clab.yml.
-ZEBRA_RS_COMMIT ?= e0f4d6c3158dde74277d29ce50108a88705824ed
-ZEBRA_IMAGE     := open-dci-lab:zebra-rs-e0f4d6c
+ZEBRA_RS_COMMIT ?= 1211b10b5582db24103d3cd045b5979409d34382
+ZEBRA_IMAGE     := open-dci-lab:zebra-rs-1211b10
 
 zebra-image:      ## the gateways' image: zebra-rs from source (lab/zebra/Dockerfile; ~10 min once, then cached)
 	docker build -q -t $(ZEBRA_IMAGE) --build-arg ZEBRA_RS_COMMIT=$(ZEBRA_RS_COMMIT) lab/zebra
@@ -66,7 +66,7 @@ lab-check:        ## all e2e tests against the running lab (~5 min)
 # anything (control and data plane, isolation, health, metrics, status, the
 # controller and the API). For every PR and local work; failover, drain,
 # withdrawal, self-healing and filter tests run in the full lab-check.
-QUICK_TESTS := TestControllerStitchesTenant2|TestAPI|TestAPIConflictsSetAside|TestApplyKeepsSIDs|TestControlPlane|TestDataPlane|TestMTU|TestTenantIsolation|TestNoFallThrough|TestGatewaysHealthy|TestMetrics|TestOpenTelemetry|TestBMP|TestStatusRoutes|TestType5Hygiene|TestBothPathsSameSID|TestGatewaysPeerWithTheirExit|TestGatewaysAreNotTransit|TestFabricHasNoTransportRoutes|TestCoreAnnouncesPerVRF|TestExitLadder|TestAggregation
+QUICK_TESTS := TestControllerStitchesTenant2|TestAPI|TestAPIConflictsSetAside|TestApplyKeepsSIDs|TestControlPlane|TestDataPlane|TestMTU|TestTenantIsolation|TestNoFallThrough|TestGatewaysHealthy|TestMetrics|TestOpenTelemetry|TestBMP|TestStatusRoutes|TestType5Hygiene|TestBothPathsSameSID|TestGatewaysPeerWithTheirExit|TestGatewaysAreNotTransit|TestFabricHasNoTransportRoutes|TestCoreAnnouncesPerVRF|TestExitLadder|TestAggregation|TestRouteTargetChange
 
 lab-check-quick:  ## the quick, non-disruptive e2e subset (~1-2 min)
 	go test -tags e2e -count=1 -v -timeout 15m -run '^($(QUICK_TESTS))$$' ./lab/
