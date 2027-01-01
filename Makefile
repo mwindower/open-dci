@@ -48,10 +48,10 @@ LAB_IMAGE := open-dci-lab:frr-10.4.1
 lab-image:        ## the lab's node image: FRR plus the tools the e2e tests need (lab/Dockerfile)
 	docker build -q -t $(LAB_IMAGE) --build-arg FRR_IMAGE=$(FRR_IMAGE) lab
 
-# The gateways' image. The commit has gateway-pe (zebra-rs #2982-#2986), which
-# is newer than the last nightly package. Keep the tag in lab/topology.clab.yml.
-ZEBRA_RS_COMMIT ?= 4024719317c9deb8506ea767aa463de102884899
-ZEBRA_IMAGE     := open-dci-lab:zebra-rs-4024719
+# The gateways' image. The commit is the release v26.12.5, the first one with
+# gateway-pe (zebra-rs #2982-#2986). Keep the tag in lab/topology.clab.yml.
+ZEBRA_RS_COMMIT ?= 3fa47f26e3058de357ef8e99990ec44d86325dc6
+ZEBRA_IMAGE     := open-dci-lab:zebra-rs-26.12.5
 
 zebra-image:      ## the gateways' image: zebra-rs from source (lab/zebra/Dockerfile; ~10 min once, then cached)
 	docker build -q -t $(ZEBRA_IMAGE) --build-arg ZEBRA_RS_COMMIT=$(ZEBRA_RS_COMMIT) lab/zebra

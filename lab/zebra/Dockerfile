@@ -1,7 +1,6 @@
-# The gateway image of the zebra-rs spike: zebra-rs built from source (the
-# gateway-pe feature is newer than the last nightly package), without FRR, plus
-# the tools the e2e tests need. make zebra-image builds it (~10 min the first
-# time, cached afterwards). Upstream has no Cargo.lock: the dependencies are not pinned.
+# The gateway image of the zebra-rs spike: zebra-rs built from source, without
+# FRR, plus the tools the e2e tests need. make zebra-image builds it (~10 min the
+# first time, cached afterwards). Upstream has no Cargo.lock: the dependencies are not pinned.
 FROM rust:1-trixie AS build
 ARG ZEBRA_RS_COMMIT
 RUN apt-get update -qq && apt-get install -y -qq protobuf-compiler libpam0g-dev git

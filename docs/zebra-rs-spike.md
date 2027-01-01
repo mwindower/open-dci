@@ -14,9 +14,10 @@ was then moved to the default VRF like B and C: without ECMP inside a VRF the DC
 uses one of the two exits. open-dci still supports the mode, but on this branch only unit tests
 cover it.
 
-Tested with zebra-rs commit `4024719` (31 December 2026), built from source
-(`make zebra-image`); the last nightly package checked was older than it. Upstream has no `Cargo.lock`, so a rebuild may pick up
-other dependency versions.
+Tested with zebra-rs v26.12.5 (`3fa47f2`), the first release with everything open-dci uses, built
+from source (`make zebra-image`). Upstream has no `Cargo.lock`, so a rebuild may pick up other
+dependency versions. The failure and throughput measurements below were taken with `4024719`, from
+the day before.
 
 ## Results
 

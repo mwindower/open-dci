@@ -41,7 +41,7 @@ topology:
       - daemons:/etc/frr/daemons:ro
   groups:
     gateway:                        # zebra-rs instead of FRR, built by make zebra-image (lab/zebra/Dockerfile)
-      image: open-dci-lab:zebra-rs-4024719
+      image: open-dci-lab:zebra-rs-26.12.5
   nodes:
     m-a:     { binds: [configs/m-a/node.yaml:/etc/labnode/node.yaml:ro, configs/m-a/frr.conf:/etc/frr/frr.conf] }
     leaf-a:  { binds: [configs/leaf-a/node.yaml:/etc/labnode/node.yaml:ro, configs/leaf-a/frr.conf:/etc/frr/frr.conf] }
