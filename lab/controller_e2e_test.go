@@ -104,11 +104,11 @@ func provisioned(gw, vrf string, want bool) func() error {
 				missing = append(missing, dev)
 			}
 		}
-		sids, _ := lab.Vtysh(gw, "show segment-routing srv6 sid")
-		has := len(missing) == 0 && strings.Contains(sids, "'"+vrf+"'")
-		gone := len(missing) == 3 && !strings.Contains(sids, "'"+vrf+"'")
+		sid := sidOf(gw, vrf)
+		has := len(missing) == 0 && sid != ""
+		gone := len(missing) == 3 && sid == ""
 		if (want && !has) || (!want && !gone) {
-			return fmt.Errorf("%s: %s provisioned: want %v (missing devices %v)\n%s", gw, vrf, want, missing, sids)
+			return fmt.Errorf("%s: %s provisioned: want %v (missing devices %v, SID %q)", gw, vrf, want, missing, sid)
 		}
 		return nil
 	}
@@ -124,11 +124,12 @@ func ifindex(t *testing.T, gw, dev string) string {
 	return strings.TrimSpace(out)
 }
 
-// sidOf returns the SID FRR shows for a VRF.
+// sidOf returns the SID the kernel decapsulates into a VRF ("vrf<VNI>", with
+// the VNI as table).
 func sidOf(gw, vrf string) string {
-	out, _ := lab.Vtysh(gw, "show segment-routing srv6 sid")
+	out, _ := lab.Exec(gw, "ip", "-6", "route", "show")
 	for _, l := range strings.Split(out, "\n") {
-		if f := strings.Fields(l); len(f) > 2 && strings.Contains(l, "'"+vrf+"'") {
+		if f := strings.Fields(l); len(f) > 2 && strings.Contains(l+" ", " vrftable "+vrf[3:]+" ") {
 			return f[0]
 		}
 	}
@@ -344,8 +345,8 @@ func TestLabelChanges(t *testing.T) {
 	setAPI(t, tenant2("a", "b")...)
 	allProvisioned(t, map[string][]string{"gw-c1": {mC2.vrf}, "gw-c2": {mC2.vrf}}, false)
 	waitFor(t, converge, func() error {
-		out, _ := lab.Vtysh("gw-a1", "show ip prefix-list DCI-"+mA2.vrf+"-v4")
-		if strings.Contains(out, mC2.net4) {
+		out, err := lab.ZebraConfig("gw-a1")
+		if err != nil || strings.Contains(out, "prefix-set DCI-"+mA2.vrf+" prefixes "+mC2.net4) {
 			return fmt.Errorf("gw-a1 still allows partition C's %s:\n%s", mC2.net4, out)
 		}
 		return nil
@@ -355,7 +356,7 @@ func TestLabelChanges(t *testing.T) {
 	waitFor(t, converge, func() error { return lab.Ping("m-a2", mC2.v4, 0) })
 
 	// other groups come and go: not a single line of the others is removed
-	removals := metricValue(t, "gw-a1", "open_dci_frr_removals_total")
+	removals := metricValue(t, "gw-a1", "open_dci_config_removals_total")
 	label := func(v string) map[string]string { return map[string]string{stitchLabel: v} }
 	extra := []fakeapi.Network{
 		{ID: "t3-a", Project: "tenant-3", Partition: "a", VRF: 3990, Prefixes: []string{"10.3.16.0/24"}, Labels: label("web")},
@@ -403,7 +404,7 @@ func TestLabelChanges(t *testing.T) {
 		}
 		return nil
 	})
-	if got := metricValue(t, "gw-a1", "open_dci_frr_removals_total"); got != removals {
+	if got := metricValue(t, "gw-a1", "open_dci_config_removals_total"); got != removals {
 		t.Errorf("gw-a1 removed lines while groups were only added (removals %v -> %v)", removals, got)
 	}
 	setAPI(t, tenant2("a", "b", "c")...)
@@ -599,8 +600,8 @@ func TestAPI(t *testing.T) {
 	waitFor(t, converge, func() error { return lab.Ping("m-b2", mA2.v4, 0) })
 }
 
-// API networks that the kernel or FRR already use for something else (here:
-// a VRF named after an uplink, and the VNI of gw-a1's DCI network) are set
+// API networks that the kernel or zebra-rs already use for something else (here:
+// a VRF named after an uplink, and the VNI of a foreign VXLAN device) are set
 // aside and reported; the gateway goes on reconciling everything else.
 // Before, one of them failed every reconcile.
 func TestAPIConflictsSetAside(t *testing.T) {
@@ -612,6 +613,10 @@ func TestAPIConflictsSetAside(t *testing.T) {
 	}
 	token := strings.TrimSpace(string(raw))
 	call := func(method string, req any) (int, map[string]any) { return apiCall(t, gw, method, token, req) }
+	if _, err := lab.Exec(gw, "ip", "link", "add", "foreign", "type", "vxlan", "id", "4060", "dstport", "4789"); err != nil {
+		t.Fatal(err)
+	}
+	defer lab.Exec(gw, "ip", "link", "del", "foreign")
 	defer func() {
 		call("SetNetworks", map[string]any{"owner": "e2e-screen"})
 		waitFor(t, converge, provisioned(gw, "vrf4062", false))
@@ -619,7 +624,7 @@ func TestAPIConflictsSetAside(t *testing.T) {
 	errorsBefore := counter(t, gw, "9469", "open_dci_reconcile_errors_total")
 	code, set := call("SetNetworks", map[string]any{"owner": "e2e-screen", "networks": []any{
 		map[string]any{"vrf": "uplink0", "vni": 4061, "routeTarget": "65535:4061", "aggregates": []string{"10.61.16.0/24"}},
-		map[string]any{"vrf": "vrf4060", "vni": 104100, "routeTarget": "65535:4060", "aggregates": []string{"10.60.16.0/24"}},
+		map[string]any{"vrf": "vrf4060", "vni": 4060, "routeTarget": "65535:4060", "aggregates": []string{"10.60.16.0/24"}},
 		map[string]any{"vrf": "vrf4062", "vni": 4062, "routeTarget": "65535:4062", "aggregates": []string{"10.62.16.0/24"}},
 	}})
 	if code != 200 {
@@ -634,7 +639,7 @@ func TestAPIConflictsSetAside(t *testing.T) {
 			reasons[s["vrf"].(string)], _ = s["reason"].(string)
 		}
 		if !strings.Contains(reasons["uplink0"], "uplink0 exists but was not created by open-dci") ||
-			!strings.Contains(reasons["vrf4060"], "VNI 104100 is used by") {
+			!strings.Contains(reasons["vrf4060"], "VNI 4060 is used by") {
 			return fmt.Errorf("skipped: %v", reasons)
 		}
 		for _, e := range list["networks"].([]any) {
@@ -658,13 +663,10 @@ func TestAPIConflictsSetAside(t *testing.T) {
 	waitFor(t, converge, func() error { return lab.Ping("m-a", mB.v4, 0) })
 }
 
-// Adding and removing a network must leave the other VRFs' SIDs alone. FRR
-// 10.4.1 re-installs every End.DT46 route (delete, then add) when the SRv6
-// locator block is entered again, even unchanged; under load the gap costs
-// the tenants' traffic in flight (it made TestLabelChanges lose a ping now
-// and then). The apply leaves the block out while it is in sync. The
-// deletion shows on every apply, also when no packet happens to be lost, so
-// the route monitor catches it reliably. Both transport modes.
+// Adding and removing a network must leave the other VRFs' SIDs alone: an
+// End.DT46 route that is deleted and added again costs the tenants' traffic in
+// flight, and at low rates no packet shows it. The route monitor does.
+// Both transport modes.
 func TestApplyKeepsSIDs(t *testing.T) {
 	labReady(t)
 	raw, err := os.ReadFile("configs/api-token")

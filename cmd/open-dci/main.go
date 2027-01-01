@@ -1,4 +1,4 @@
-// open-dci turns an FRR box attached to an EVPN fabric (a dedicated gateway,
+// open-dci turns a zebra-rs box attached to an EVPN fabric (a dedicated gateway,
 // e.g. at the exit) into a gateway that stitches tenant VRFs across EVPN
 // domains via SRv6 L3VPN.
 package main
@@ -19,10 +19,10 @@ import (
 
 	"github.com/mwindower/open-dci/internal/api"
 	"github.com/mwindower/open-dci/internal/config"
-	"github.com/mwindower/open-dci/internal/frr"
 	"github.com/mwindower/open-dci/internal/gateway"
 	"github.com/mwindower/open-dci/internal/metrics"
 	"github.com/mwindower/open-dci/internal/telemetry"
+	"github.com/mwindower/open-dci/internal/zebra"
 )
 
 // version is set at build time (-ldflags "-X main.version=...").
@@ -33,9 +33,9 @@ const usage = `open-dci - stitch EVPN tenant VRFs across partitions via SRv6 L3V
 Usage:
   open-dci validate -c FILE              check the config file
   open-dci render   -c FILE [--asn N --router-id IP]
-                                         print the FRR configuration open-dci adds
-  open-dci diff     -c FILE              show what is missing in the running FRR
-  open-dci apply    -c FILE              reconcile kernel and FRR once
+                                         print the zebra-rs configuration open-dci adds
+  open-dci diff     -c FILE              show what is missing in the running zebra-rs
+  open-dci apply    -c FILE              reconcile kernel and zebra-rs once
   open-dci run      -c FILE [-i 10s] [--listen ADDR] [--api-listen ADDR ...]
                                          reconcile continuously; --listen serves
                                          Prometheus metrics (/metrics) and the
@@ -62,8 +62,8 @@ OpenTelemetry (run): metrics and events go to an OTLP/HTTP endpoint if
 
 Common flags:
   -c FILE               config file (default /etc/open-dci/config.yaml)
-  --vtysh PATH          vtysh binary (default vtysh)
-  --state FILE          last applied FRR snippet (default /var/lib/open-dci/applied.conf)
+  --vtyctl PATH         vtyctl binary (default vtyctl)
+  --state FILE          last applied zebra-rs lines (default /var/lib/open-dci/applied.conf)
   --api-networks FILE   the networks set through the API (default: api-networks.json
                         next to --state); every command applies them if the file exists
   -v                    debug logging
@@ -82,12 +82,12 @@ func main() {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	cfgPath := fs.String("c", "/etc/open-dci/config.yaml", "config file")
-	vtysh := fs.String("vtysh", "vtysh", "vtysh binary")
+	vtyctl := fs.String("vtyctl", "vtyctl", "vtyctl binary")
 	state := fs.String("state", "/var/lib/open-dci/applied.conf", "state file")
 	interval := fs.Duration("i", 10*time.Second, "reconcile interval (run)")
 	listen := fs.String("listen", "", "address for /metrics and /healthz, e.g. :9469 (run)")
-	asn := fs.Uint("asn", 0, "BGP ASN (render without FRR)")
-	routerID := fs.String("router-id", "", "BGP router-id (render without FRR)")
+	asn := fs.Uint("asn", 0, "BGP ASN (render without zebra-rs)")
+	routerID := fs.String("router-id", "", "BGP router-id (render without zebra-rs)")
 	routes := fs.String("routes", "", "list the routes of a network: VRF, VNI or all (status)")
 	apiListen := fs.String("api-listen", "", "address for the API, e.g. :9470 (run)")
 	apiToken := fs.String("api-token-file", "", "file with the API's bearer token (run)")
@@ -107,7 +107,7 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	gw := &gateway.Gateway{Config: cfg, FRR: frr.Vtysh{Path: *vtysh}, Log: log, StateFile: *state}
+	gw := &gateway.Gateway{Config: cfg, Zebra: zebra.Vtyctl{Path: *vtyctl}, Log: log, StateFile: *state}
 	// the API networks: every command applies them if they exist, so none of
 	// them takes the API's VRFs for stale; run with the API enables them
 	if *apiNetworks == "" {
@@ -136,7 +136,7 @@ func main() {
 		var res gateway.Result
 		res, err = gw.Reconcile()
 		if err == nil {
-			fmt.Printf("applied=%v missing-before=%d removed-stale=%v\n", res.Applied, len(res.Missing), res.Removed != "")
+			fmt.Printf("applied=%v missing-before=%d removed-stale=%v\n", res.Applied, len(res.Missing), len(res.Removed) > 0)
 		}
 	case "run":
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -196,7 +196,7 @@ func main() {
 }
 
 func render(w io.Writer, gw *gateway.Gateway, asn uint32, routerID string) error {
-	id := frr.Identity{ASN: asn, RouterID: routerID}
+	id := zebra.Identity{ASN: asn, RouterID: routerID}
 	if id.ASN == 0 {
 		id.ASN = gw.Config.Gateway.ASN
 	}
@@ -204,18 +204,18 @@ func render(w io.Writer, gw *gateway.Gateway, asn uint32, routerID string) error
 		id.RouterID = gw.Config.Gateway.RouterID
 	}
 	if id.ASN == 0 || id.RouterID == "" {
-		// fall back to the local FRR
+		// fall back to the local zebra-rs
 		_, res, err := gw.Plan()
 		if err != nil {
 			return fmt.Errorf("%w (or pass --asn and --router-id)", err)
 		}
 		id = res.Identity
 	}
-	out, err := frr.Render(gw.Config, id)
+	out, err := zebra.Render(gw.Config, id)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprint(w, out)
+	_, err = fmt.Fprintln(w, strings.Join(out, "\n"))
 	return err
 }
 
@@ -224,15 +224,12 @@ func diff(w io.Writer, gw *gateway.Gateway) error {
 	if err != nil {
 		return err
 	}
-	if len(res.Missing) == 0 && res.Removed == "" && res.RemovedL3VNIs == "" {
+	if len(res.Missing)+len(res.Removed) == 0 {
 		fmt.Fprintln(w, "in sync")
 		return nil
 	}
-	for _, l := range res.Missing {
-		fmt.Fprintf(w, "+ %s\n", strings.Join(append(append([]string{}, l.Context...), l.Text), " > "))
-	}
-	if res.Removed != "" || res.RemovedL3VNIs != "" {
-		fmt.Fprintf(w, "stale lines to remove:\n%s%s", res.RemovedL3VNIs, res.Removed)
+	for _, l := range append(res.Removed, res.Missing...) {
+		fmt.Fprintln(w, l)
 	}
 	return nil
 }

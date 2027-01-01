@@ -48,7 +48,7 @@ func printStatus(w io.Writer, st *gateway.Status) {
 	}
 	k := st.Kernel
 	fmt.Fprintf(w, "gateway   %s  AS %d  router-id %s  locator %s\n", st.Loopback, st.ASN, st.RouterID, st.Locator)
-	fmt.Fprintf(w, "frr       %s\n", drift)
+	fmt.Fprintf(w, "config    %s\n", drift)
 	if !st.Health.OK {
 		fmt.Fprintf(w, "health    UNHEALTHY: %s (open-dci run withdraws the gateway)\n", st.Health.Reason)
 	}
@@ -109,9 +109,6 @@ func printStatus(w io.Writer, st *gateway.Status) {
 			vrf += " (" + n.Group + ")"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d %s\t%d/%d\t%d/%d\n", vrf, n.RouteTarget, n.RD, sid, n.VNI, n.L3VNIState, n.LocalV4, n.LocalV6, n.RemoteV4, n.RemoteV6)
-		if n.NoBestPath > 0 {
-			fmt.Fprintf(tw, "  %s: %d prefix(es) WITHOUT BEST PATH (not installed)\n", n.VRF, n.NoBestPath)
-		}
 	}
 	tw.Flush()
 	for _, n := range st.Networks {
@@ -150,9 +147,6 @@ func printRoutes(w io.Writer, n gateway.NetworkStatus) {
 			vpn = "exported"
 		}
 		kern := yes(l.Installed)
-		if l.NoBestPath {
-			kern = "NO BEST PATH"
-		}
 		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", l.Prefix, nh, dash(l.ASPath), vpn, kern)
 	}
 
@@ -167,11 +161,7 @@ func printRoutes(w io.Writer, n gateway.NetworkStatus) {
 		if e.Advertised {
 			dir = "out "
 		}
-		paths := fmt.Sprint(e.Paths)
-		if e.NoBestPath {
-			paths += " NO BEST PATH"
-		}
-		fmt.Fprintf(tw, "  %s%s\t%s\t%s\t%s\t%s\t%s\n", dir, e.Prefix, e.RD, dash(e.NextHop), dash(e.ASPath), strings.Join(e.RTs, ","), paths)
+		fmt.Fprintf(tw, "  %s%s\t%s\t%s\t%s\t%s\t%d\n", dir, e.Prefix, e.RD, dash(e.NextHop), dash(e.ASPath), strings.Join(e.RTs, ","), e.Paths)
 	}
 	tw.Flush()
 }

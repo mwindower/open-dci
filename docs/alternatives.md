@@ -125,6 +125,9 @@ see the nodes' type-5 routes like those of any other VTEP (untested).
 
 ## zebra-rs
 
+> Newer builds have a `gateway-pe` mode that combines both in one VRF; this branch runs the
+> gateways on it: [zebra-rs spike](zebra-rs-spike.md). The text below is about v26.12.4.
+
 [zebra-rs](https://github.com/zebra-rs/zebra-rs) is a routing stack written in Rust (BGP, OSPF,
 IS-IS, BFD), so it would replace FRR, not open-dci. As of v26.12.4 it has all the parts, EVPN
 type-5 over VXLAN with an L3VNI and SRv6 L3VPN with End.DT46, but can't combine them in one VRF:

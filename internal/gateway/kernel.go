@@ -6,10 +6,11 @@ import (
 	"net/netip"
 
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 
 	"github.com/mwindower/open-dci/internal/config"
-	"github.com/mwindower/open-dci/internal/frr"
 	"github.com/mwindower/open-dci/internal/kernel"
+	"github.com/mwindower/open-dci/internal/zebra"
 )
 
 var sysctls = []struct{ key, value string }{
@@ -48,18 +49,20 @@ func preflightKernel(cfg *config.Config) error {
 //     <locatorBlock>" (the outer lookup of SRv6 encapsulation needs main)
 //   - the ingress filter at the gateway's edge of the SRv6 domain (FilterRules)
 //   - sysctls: forwarding, seg6_enabled, net.vrf.strict_mode
-//   - the gateway loopback (<locator>::1) on lo
+//   - the gateway loopback (<locator>::1) on lo, and as the source of the SRv6
+//     encapsulation (zebra-rs leaves that to the kernel's source selection)
 //
 // With the transport in a VRF (DCI network) additionally:
 //
 //   - the veth pair joining the default VRF and the transport VRF, with fixed
-//     link-local addresses used as static-route next hops
+//     link-local addresses, and the routes across it: the locator block from
+//     the default VRF, the own locator and loopback from the transport VRF
 //   - MTU of the transport VRF's device chain raised to cfg.Transport.MTU
 //     (a base config with 9000 black-holes full-size SRv6 packets)
 //   - the "lookup local" ip rule moved behind the l3mdev rule, so traffic to
 //     the loopback that arrives in the transport VRF crosses the veth instead
 //     of being answered inside the VRF
-func EnsureKernel(cfg *config.Config, id frr.Identity) error {
+func EnsureKernel(cfg *config.Config, id zebra.Identity) error {
 	if err := preflightKernel(cfg); err != nil {
 		return err
 	}
@@ -87,6 +90,9 @@ func EnsureKernel(cfg *config.Config, id frr.Identity) error {
 	if err := kernel.EnsureAddrs(lo, cfg.Gateway.Loopback().String()+"/128"); err != nil {
 		return err
 	}
+	if err := kernel.EnsureTunnelSource(cfg.Gateway.Loopback()); err != nil {
+		return err
+	}
 	if !cfg.Transport.InVRF() {
 		return nil
 	}
@@ -99,13 +105,20 @@ func EnsureKernel(cfg *config.Config, id frr.Identity) error {
 	}
 	if err := kernel.EnsureVeth(kernel.Veth{
 		Name:               cfg.Transport.Veth,
-		Addresses:          []string{frr.VethLL + "/64"},
+		Addresses:          []string{zebra.VethLL + "/64"},
 		Peer:               cfg.Transport.VethPeer,
 		PeerVRF:            cfg.Transport.VRF,
-		PeerAddresses:      []string{frr.VethPeerLL + "/64"},
+		PeerAddresses:      []string{zebra.VethPeerLL + "/64"},
 		MTU:                cfg.Transport.MTU,
 		NoLinkLocalAutoGen: true,
 	}); err != nil {
+		return err
+	}
+	routes, err := vethRoutes(cfg)
+	if err != nil {
+		return err
+	}
+	if err := kernel.EnsureVethRoutes(routes); err != nil {
 		return err
 	}
 	// again: a veth created just now has an index to skip
@@ -113,6 +126,28 @@ func EnsureKernel(cfg *config.Config, id frr.Identity) error {
 		return err
 	}
 	return kernel.MoveLocalRule()
+}
+
+// vethRoutes are the routes between the default VRF and the transport VRF.
+func vethRoutes(cfg *config.Config) ([]kernel.VethRoute, error) {
+	l, err := netlink.LinkByName(cfg.Transport.VRF)
+	if err != nil {
+		return nil, err
+	}
+	vrf, ok := l.(*netlink.Vrf)
+	if !ok {
+		return nil, fmt.Errorf("%s is not a vrf", cfg.Transport.VRF)
+	}
+	in := kernel.VethRoute{Dst: netip.MustParsePrefix(cfg.Gateway.Locator), Via: netip.MustParseAddr(zebra.VethLL), Dev: cfg.Transport.VethPeer, Table: int(vrf.Table)}
+	out := []kernel.VethRoute{
+		{Dst: netip.MustParsePrefix(cfg.Gateway.LocatorBlock), Via: netip.MustParseAddr(zebra.VethPeerLL), Dev: cfg.Transport.Veth, Table: unix.RT_TABLE_MAIN},
+		in,
+	}
+	if cfg.Gateway.Anycast() {
+		in.Dst = netip.PrefixFrom(cfg.Gateway.Loopback(), 128)
+		out = append(out, in)
+	}
+	return out, nil
 }
 
 // ensureFilter installs the ingress filter. In DCI network mode every packet
@@ -183,17 +218,18 @@ func FilterRules(cfg *config.Config) []kernel.DropRule {
 
 // l3vnis returns the L3VNIs open-dci provisions. The VTEP defaults to the
 // BGP router-id.
-func l3vnis(cfg *config.Config, id frr.Identity) []kernel.L3VNI {
+func l3vnis(cfg *config.Config, id zebra.Identity) []kernel.L3VNI {
 	vtep := cfg.Gateway.VTEP
 	if vtep == "" {
 		vtep = id.RouterID
 	}
+	mac, _ := net.ParseMAC(zebra.RouterMAC(id.RouterID))
 	var out []kernel.L3VNI
 	for _, n := range cfg.Networks {
 		out = append(out, kernel.L3VNI{
 			VRF: n.VRF, Table: n.Table, VNI: n.VNI,
 			Bridge: n.BridgeName(), Vxlan: n.VxlanName(),
-			VTEP: net.ParseIP(vtep), MTU: cfg.Transport.TenantMTU,
+			VTEP: net.ParseIP(vtep), MTU: cfg.Transport.TenantMTU, MAC: mac,
 		})
 	}
 	return out
@@ -201,7 +237,7 @@ func l3vnis(cfg *config.Config, id frr.Identity) []kernel.L3VNI {
 
 // removeStaleL3VNIs deletes provisioned devices that are no longer
 // configured and returns the deleted VRFs.
-func removeStaleL3VNIs(cfg *config.Config, id frr.Identity) ([]string, error) {
+func removeStaleL3VNIs(cfg *config.Config, id zebra.Identity) ([]string, error) {
 	keep := map[string]bool{}
 	for _, v := range l3vnis(cfg, id) {
 		keep[v.VRF], keep[v.Bridge], keep[v.Vxlan] = true, true, true

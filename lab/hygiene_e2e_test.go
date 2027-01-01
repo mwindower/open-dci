@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 )
 
 // What the gateways announce into their fabric is clean: the type-5 routes
@@ -103,65 +102,51 @@ func TestType5Hygiene(t *testing.T) {
 	}
 }
 
-// A route carrying the partition's site of origin never leaves for the VPN
-// (e.g. a remote prefix that came back from the own fabric). gw-a1 withdraws
-// its own aggregate and announces it again with the mark, set by hand (its
-// sidecar paused, it would revert that): the exits never get gw-a1's path,
-// gw-a2's carries the traffic. Without the mark, the path comes back.
-//
-// The route must be new: FRR (10.4.1) doesn't withdraw a VPN copy it exported
-// before when an attribute change makes the export filter deny the route.
-// That's no gap here: a route coming back from the own fabric was never
-// exported (FRR exports no route imported from the VPN).
-func TestSiteOfOriginNotExported(t *testing.T) {
-	const gw, rd = "gw-a1", "ipv4 vpn rd 10.0.0.16:3981"
-	if _, err := lab.Exec(gw, "pkill", "-STOP", "-f", "open-dci run"); err != nil {
+// A route carrying the partition's site of origin is one the gateways
+// themselves announced into the fabric. When it comes back from there (here:
+// leaf-a marks a route of m-a that way), they don't take it, so it never gets
+// near the VPN. Without the mark, they do.
+func TestSiteOfOriginNotImported(t *testing.T) {
+	const stray = "10.99.3.1/32"
+	table := "vrf " + mA.vrf + " ipv4 unicast"
+	if _, err := lab.Exec("m-a", "ip", "addr", "add", stray, "dev", "lo"); err != nil {
 		t.Fatal(err)
 	}
-	defer lab.Exec(gw, "pkill", "-CONT", "-f", "open-dci run")
-	network := func(on bool) error {
-		cmd := "network " + mA.net4 + " route-map DCI-AGG"
-		if !on {
-			cmd = "no " + cmd
-		}
-		return vtyshConf(gw, "router bgp 4200000016 vrf "+mA.vrf, "address-family ipv4 unicast", cmd)
+	defer lab.Exec("m-a", "ip", "addr", "del", stray, "dev", "lo")
+	for _, gw := range pairA {
+		waitFor(t, converge, present(gw, table, stray))
 	}
-	mark := func(on bool) error {
-		cmd := "set extcommunity soo 4200000016:10"
-		if !on {
-			cmd = "no " + cmd
-		}
-		return vtyshConf(gw, "route-map DCI-AGG permit 10", cmd)
-	}
-	defer network(true)
-	defer mark(false)
-	waitFor(t, converge, present("exit-b1", rd, mA.net4))
-	if err := network(false); err != nil {
+
+	advertise := []string{"router bgp 4200000011 vrf " + mA.vrf, "address-family l2vpn evpn"}
+	if err := vtyshConf("leaf-a", append([]string{
+		"ip prefix-list E2E-SOO seq 5 permit " + stray,
+		"route-map E2E-SOO permit 10", "match ip address prefix-list E2E-SOO", "set extcommunity soo 4200000016:10", "exit",
+		"route-map E2E-SOO permit 20", "exit"},
+		append(advertise, "advertise ipv4 unicast route-map E2E-SOO")...)...); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, converge, absent("exit-b1", rd, mA.net4))
-	if err := mark(true); err != nil {
-		t.Fatal(err)
+	unmark := func() error {
+		return vtyshConf("leaf-a", append(append([]string{}, advertise...), "advertise ipv4 unicast", "exit", "exit",
+			"no route-map E2E-SOO", "no ip prefix-list E2E-SOO")...)
 	}
-	if err := network(true); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, converge, func() error { // announced in the VRF, with the mark ...
-		out, err := lab.Vtysh(gw, "show bgp vrf "+mA.vrf+" ipv4 unicast "+mA.net4)
-		if err != nil || !strings.Contains(out, "SoO:4200000016:10") {
-			return fmt.Errorf("%s: %s not marked: %v\n%s", gw, mA.net4, err, out)
+	defer unmark()
+	waitFor(t, converge, func() error { // the exit passes it on, with the mark
+		comms, err := type5Communities("exit-a1", stray)
+		if err != nil || len(comms) == 0 || !strings.Contains(comms[0], "SoO:4200000016:10") {
+			return fmt.Errorf("exit-a1: %s not marked: %v %q", stray, err, comms)
 		}
 		return nil
 	})
-	time.Sleep(10 * time.Second) // ... and not exported (route-map delay timer: ~5 s)
-	if err := absent("exit-b1", rd, mA.net4)(); err != nil {
-		t.Error(err)
+	for _, gw := range pairA {
+		waitFor(t, converge, absent(gw, table, stray))
+		waitFor(t, converge, present(gw, table, mA.v4+"/32")) // everything else stays
 	}
-	waitFor(t, converge, present("exit-b1", "ipv4 vpn rd 10.0.0.17:3981", mA.net4))
 	waitFor(t, converge, func() error { return lab.Ping("m-b", mA.v4, 0) })
 
-	if err := mark(false); err != nil {
+	if err := unmark(); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, converge, present("exit-b1", rd, mA.net4))
+	for _, gw := range pairA {
+		waitFor(t, converge, present(gw, table, stray))
+	}
 }

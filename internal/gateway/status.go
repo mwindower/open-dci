@@ -2,14 +2,16 @@ package gateway
 
 import (
 	"fmt"
+	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/vishvananda/netlink"
 
 	"github.com/mwindower/open-dci/internal/config"
-	"github.com/mwindower/open-dci/internal/frr"
 	"github.com/mwindower/open-dci/internal/kernel"
+	"github.com/mwindower/open-dci/internal/zebra"
 )
 
 // Status is the operational view of a gateway.
@@ -18,7 +20,7 @@ type Status struct {
 	RouterID     string
 	Loopback     string
 	Locator      string
-	MissingLines int // FRR drift: desired lines not in the running config
+	MissingLines int // drift: desired lines not in the running config
 	// Announced: locator and loopback are announced; if not, WithheldReason
 	// says why (the gateway waits for the fabric's EVPN routes)
 	Announced      bool
@@ -61,22 +63,17 @@ type NetworkStatus struct {
 	// Group: the source's name for the network ("" = from the config file)
 	Group         string `json:",omitempty"`
 	SID, Behavior string
-	// VNI and the EVPN state of the L3VNI as zebra sees it ("Up" once VRF,
-	// bridge and VXLAN device are bound)
+	// VNI and the state of the L3VNI: "Up" once its devices are and zebra-rs has
+	// bound it to the VRF
 	VNI        uint32
 	L3VNIState string
 	// local = learned in this partition (exported), remote = imported via VPN
 	LocalV4, LocalV6, RemoteV4, RemoteV6 int
-	// NoBestPath counts prefixes with valid paths but none selected: FRR
-	// installs nothing for them (seen after an frr-reload re-created the
-	// VRF's BGP instance), a silent black hole. Only prefixes that stay so
-	// for stuckGrace count: a fresh update is unselected for a moment.
-	NoBestPath int
 	// Routes lists the prefixes (status --routes)
 	Routes *Routes `json:",omitempty"`
 }
 
-// Status collects the gateway's operational state from FRR and the kernel.
+// Status collects the gateway's operational state from zebra-rs and the kernel.
 // For the networks routes selects (see SelectNetworks) it lists the routes.
 func (g *Gateway) Status(routes string) (*Status, error) {
 	withRoutes, err := SelectNetworks(g.Config, routes)
@@ -108,123 +105,148 @@ func (g *Gateway) Status(routes string) (*Status, error) {
 		api.Skipped = append(slices.Clone(api.Skipped), blocked...)
 		st.API = &api
 	}
+	if reason := g.locatorHeld(); st.Announced && reason != "" {
+		st.Announced, st.WithheldReason = false, reason
+	}
+	peers, _ := g.bgpPeers()
 	for _, p := range g.Config.Peers {
 		ps := PeerStatus{Address: p.Neighbor(), ASN: p.ASN, State: "unknown"}
-		var nb map[string]struct {
-			BGPState string `json:"bgpState"`
-			RemoteAS uint32 `json:"remoteAs"`
-			Uptime   string `json:"bgpTimerUpString"`
-			AFI      map[string]struct {
-				Accepted int `json:"acceptedPrefixCounter"`
-				Sent     int `json:"sentPrefixCounter"`
-			} `json:"addressFamilyInfo"`
+		for _, n := range peers[afVPNv4] {
+			if n.Neighbor == p.Neighbor() {
+				ps.ASN, ps.State, ps.Uptime, ps.V4Accepted, ps.V4Sent = n.RemoteAS, n.State, n.UpDown, n.Received, n.Sent
+			}
 		}
-		if err := g.FRR.ShowJSON("show bgp neighbors "+p.Neighbor(), &nb); err == nil {
-			if n, ok := nb[p.Neighbor()]; ok {
-				ps.State, ps.Uptime = n.BGPState, n.Uptime
-				if ps.ASN == 0 { // interface peers: the base config knows the ASN
-					ps.ASN = n.RemoteAS
-				}
-				ps.V4Accepted, ps.V4Sent = n.AFI["ipv4Vpn"].Accepted, n.AFI["ipv4Vpn"].Sent
-				ps.V6Accepted, ps.V6Sent = n.AFI["ipv6Vpn"].Accepted, n.AFI["ipv6Vpn"].Sent
+		for _, n := range peers[afVPNv6] {
+			if n.Neighbor == p.Neighbor() {
+				ps.V6Accepted, ps.V6Sent = n.Received, n.Sent
 			}
 		}
 		st.Peers = append(st.Peers, ps)
 	}
 
-	var sids map[string]struct {
-		Behavior string `json:"behavior"`
-		Context  struct {
-			VRFName string `json:"vrfName"`
-		} `json:"context"`
-	}
-	_ = g.FRR.ShowJSON("show segment-routing srv6 sid", &sids)
-	var evpn evpnTable
+	behaviors := g.sids()
+	vnis, _ := g.zebraVNIs()
+	var evpn []evpnRoute
 	if len(withRoutes) > 0 {
-		evpn = g.fetchEVPN()
+		_ = g.Zebra.ShowJSON("show bgp evpn", &evpn)
 	}
 
 	for _, n := range g.Config.Networks {
 		ns := NetworkStatus{VRF: n.VRF, RouteTarget: n.RouteTarget, RD: g.Config.RDFor(n, st.RouterID), Group: n.Group}
-		for sid, s := range sids {
-			if s.Context.VRFName == n.VRF {
-				ns.SID, ns.Behavior = sid, s.Behavior
-			}
+		if sid := g.Config.SIDAddr(n); behaviors[sid] != "" {
+			ns.SID, ns.Behavior = sid.String(), behaviors[sid]
 		}
-		ns.VNI, ns.L3VNIState = n.VNI, g.l3vniState(n.VNI, st.RouterID)
-		bgp := map[string]vrfTable{"ipv4": g.vrfTable(n.VRF, "ipv4"), "ipv6": g.vrfTable(n.VRF, "ipv6")}
-		ns.LocalV4, ns.RemoteV4, _ = tallyRoutes(bgp["ipv4"])
-		ns.LocalV6, ns.RemoteV6, _ = tallyRoutes(bgp["ipv6"])
-		ns.NoBestPath = len(g.confirmStuck(n.VRF, "ipv4", bgp["ipv4"])) + len(g.confirmStuck(n.VRF, "ipv6", bgp["ipv6"]))
+		ns.VNI, ns.L3VNIState = n.VNI, g.l3vniState(n, st.RouterID, vnis)
+		v4, v6 := g.vrfTable(n.VRF, "ipv4"), g.vrfTable(n.VRF, "ipv6")
+		ns.LocalV4, ns.RemoteV4 = tallyRoutes(v4, st.ASN)
+		ns.LocalV6, ns.RemoteV6 = tallyRoutes(v6, st.ASN)
 		if slices.ContainsFunc(withRoutes, func(w config.Network) bool { return w.VRF == n.VRF }) {
-			ns.Routes = g.routes(n, ns.RD, bgp, evpn)
+			installed, _ := kernel.TableRoutes(n.Table)
+			ns.Routes = networkRoutes(n, st.ASN, append(v4, v6...), installed, evpn)
 		}
 		st.Networks = append(st.Networks, ns)
 	}
 	return st, nil
 }
 
-// l3vniState returns zebra's state of an L3VNI, or "missing" if
-// its kernel devices are not in place.
-func (g *Gateway) l3vniState(vni uint32, routerID string) string {
-	for _, v := range l3vnis(g.Config, frr.Identity{RouterID: routerID}) {
-		if v.VNI == vni && !kernel.L3VNIUp(v) {
+// sids returns the behaviors of the SIDs zebra-rs allocated.
+func (g *Gateway) sids() map[netip.Addr]string {
+	var out struct {
+		Entries []struct {
+			SID      netip.Addr `json:"sid"`
+			Behavior string     `json:"behavior"`
+		} `json:"entries"`
+	}
+	_ = g.Zebra.ShowJSON("show segment-routing srv6 sid", &out)
+	m := map[netip.Addr]string{}
+	for _, e := range out.Entries {
+		m[e.SID] = e.Behavior
+	}
+	return m
+}
+
+// zebraVNIs returns the L3VNIs zebra-rs found in the kernel, with their VRF.
+func (g *Gateway) zebraVNIs() (map[uint32]string, error) {
+	var out struct {
+		VNIs []struct {
+			VNI    uint32 `json:"vni"`
+			Type   string `json:"type"`
+			Kernel bool   `json:"kernel"`
+			VRF    string `json:"tenant_vrf"`
+		} `json:"vnis"`
+	}
+	if err := g.Zebra.ShowJSON("show evpn vni all", &out); err != nil {
+		return nil, err
+	}
+	m := map[uint32]string{}
+	for _, v := range out.VNIs {
+		if v.Type == "L3" && v.Kernel {
+			m[v.VNI] = v.VRF
+		}
+	}
+	return m, nil
+}
+
+// l3vniState is "Up" when the L3VNI's devices are and zebra-rs has bound it
+// to the network's VRF, "missing" if its devices are not in place.
+func (g *Gateway) l3vniState(n config.Network, routerID string, vnis map[uint32]string) string {
+	for _, v := range l3vnis(g.Config, zebra.Identity{RouterID: routerID}) {
+		if v.VNI == n.VNI && !kernel.L3VNIUp(v) {
 			return "missing"
 		}
 	}
-	var s struct {
-		State string `json:"state"`
+	if vnis[n.VNI] != n.VRF {
+		return "Down"
 	}
-	if err := g.FRR.ShowJSON(fmt.Sprintf("show evpn vni %d", vni), &s); err != nil || s.State == "" {
-		return "unknown"
-	}
-	return s.State
+	return "Up"
 }
 
-// vrfPath is a path of a VRF's BGP table, as far as status needs it.
-type vrfPath struct {
+// vrfRoute is a path in a VRF's BGP table ("show bgp vrf X [ipv6]").
+type vrfRoute struct {
+	Prefix    string `json:"prefix"`
 	Valid     bool   `json:"valid"`
-	Best      bool   `json:"bestpath"`
-	NHVrfName string `json:"nhVrfName"`
-	ASPath    string `json:"path"`
-	Nexthops  []struct {
-		IP string `json:"ip"`
-	} `json:"nexthops"`
+	Best      bool   `json:"best"`
+	NextHop   string `json:"next_hop"`
+	Weight    int    `json:"weight"`
+	ASPath    string `json:"as_path"`
+	LargeComm string `json:"large_community"`
 }
 
-// vrfTable reads a VRF's BGP table; nil if FRR can't be asked.
-func (g *Gateway) vrfTable(vrf, afi string) vrfTable {
-	var t struct {
-		Routes vrfTable `json:"routes"`
+// remote: the route came from the VPN, which the VRF's import policy marks.
+func (r vrfRoute) remote(asn uint32) bool {
+	return slices.Contains(strings.Fields(r.LargeComm), zebra.FromVPN(asn))
+}
+
+// vrfTable reads a VRF's BGP table; nil if zebra-rs can't be asked.
+func (g *Gateway) vrfTable(vrf, afi string) []vrfRoute {
+	cmd := "show bgp vrf " + vrf
+	if afi == "ipv6" {
+		cmd += " ipv6"
 	}
-	if err := g.FRR.ShowJSON(fmt.Sprintf("show bgp vrf %s %s unicast", vrf, afi), &t); err != nil {
+	var t []vrfRoute
+	if err := g.Zebra.ShowJSON(cmd, &t); err != nil {
 		return nil
 	}
-	return t.Routes
+	return t
 }
 
-// tallyRoutes counts best paths: routes imported from the VPN carry the VRF
-// their next hop is resolved in (nhVrfName), local ones do not. noBest counts
-// prefixes that have valid paths but no best path.
-func tallyRoutes(routes vrfTable) (local, remote, noBest int) {
-	for _, paths := range routes {
-		valid, best := false, false
-		for _, p := range paths {
-			valid = valid || p.Valid
-			best = best || p.Best
-			switch {
-			case !p.Best:
-			case p.NHVrfName != "":
-				remote++
-			default:
-				local++
-			}
-		}
-		if valid && !best {
-			noBest++
+// tallyRoutes counts the prefixes with a best path by origin. A prefix with a
+// local and a remote path counts as local, which is preferred.
+func tallyRoutes(routes []vrfRoute, asn uint32) (local, remote int) {
+	isLocal := map[string]bool{}
+	for _, r := range routes {
+		if r.Best {
+			isLocal[r.Prefix] = isLocal[r.Prefix] || !r.remote(asn)
 		}
 	}
-	return local, remote, noBest
+	for _, l := range isLocal {
+		if l {
+			local++
+		} else {
+			remote++
+		}
+	}
+	return local, remote
 }
 
 func (g *Gateway) kernelStatus() KernelStatus {
@@ -269,7 +291,7 @@ func (s *Status) Problems() []string {
 	add := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
 	k := s.Kernel
 	if s.MissingLines > 0 {
-		add("frr: %d line(s) missing", s.MissingLines)
+		add("config: %d line(s) missing", s.MissingLines)
 	}
 	if !s.Announced && !s.Drained {
 		add("locator withheld: %s", s.WithheldReason)
@@ -305,8 +327,6 @@ func (s *Status) Problems() []string {
 			add("%s: no SID", n.VRF)
 		case n.L3VNIState != "Up":
 			add("%s: L3VNI %d %s", n.VRF, n.VNI, n.L3VNIState)
-		case n.NoBestPath > 0:
-			add("%s: %d prefix(es) without best path", n.VRF, n.NoBestPath)
 		}
 	}
 	return out

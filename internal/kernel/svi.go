@@ -6,20 +6,28 @@ import (
 	"github.com/vishvananda/netlink"
 )
 
-// VNIPath is the device chain that carries one EVPN L3VNI of the base config in
-// the VLAN-aware bridge layout (as e.g. metal-networker sets it up): VRF <- SVI
-// (vlan device on the VLAN-aware bridge) <- bridge <- vxlan port with the SVI's
-// VLAN as PVID.
+// VNIPath is the device chain that carries one EVPN L3VNI of the base config, in
+// one of two layouts:
+//   - a VLAN-aware bridge (as e.g. metal-networker sets it up): VRF <- SVI
+//     (vlan device on the bridge) <- bridge <- vxlan port with the SVI's VLAN
+//     as PVID
+//   - a plain bridge per VNI: VRF <- bridge <- vxlan port. zebra-rs only
+//     handles this one.
 type VNIPath struct {
 	VRF    string
-	SVI    netlink.Link
+	SVI    netlink.Link // nil with a plain bridge
 	Bridge netlink.Link
 	Vxlan  netlink.Link
 }
 
 // Links returns the devices whose MTU limits routed traffic of the VNI,
 // in the order they must be raised (bridge before its upper SVI).
-func (p VNIPath) Links() []netlink.Link { return []netlink.Link{p.Bridge, p.Vxlan, p.SVI} }
+func (p VNIPath) Links() []netlink.Link {
+	if p.SVI == nil {
+		return []netlink.Link{p.Bridge, p.Vxlan}
+	}
+	return []netlink.Link{p.Bridge, p.Vxlan, p.SVI}
+}
 
 // FindVNIPath discovers the device chain of the L3VNI bound to vrf. It
 // derives everything from the kernel state instead of relying on names.
@@ -47,7 +55,7 @@ func FindVNIPath(vrf string) (*VNIPath, error) {
 		break
 	}
 	if p.SVI == nil {
-		return nil, fmt.Errorf("vrf %s: no SVI (vlan device on a bridge) found", vrf)
+		return plainVNIPath(p, v.Attrs().Index, links)
 	}
 	vlans, err := netlink.BridgeVlanList()
 	if err != nil {
@@ -67,6 +75,22 @@ func FindVNIPath(vrf string) (*VNIPath, error) {
 		return nil, fmt.Errorf("vrf %s: no vxlan port with PVID %d on %s", vrf, vid, p.Bridge.Attrs().Name)
 	}
 	return p, nil
+}
+
+// plainVNIPath looks for a bridge in the VRF with a vxlan port.
+func plainVNIPath(p *VNIPath, vrf int, links []netlink.Link) (*VNIPath, error) {
+	for _, br := range links {
+		if br.Type() != "bridge" || br.Attrs().MasterIndex != vrf {
+			continue
+		}
+		for _, l := range links {
+			if l.Type() == "vxlan" && l.Attrs().MasterIndex == br.Attrs().Index {
+				p.Bridge, p.Vxlan = br, l
+				return p, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("vrf %s: neither an SVI (vlan device on a bridge) nor a bridge with a vxlan port found", p.VRF)
 }
 
 // MinMTU returns the smallest MTU along the path.

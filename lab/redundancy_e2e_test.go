@@ -39,25 +39,26 @@ func TestFailover(t *testing.T) {
 // each), both with the pair's anycast SID.
 func TestBothPathsSameSID(t *testing.T) {
 	for _, c := range []struct {
-		gw, loc string // loc: the remote pair's locator
-		dst     machine
-		rds     []string
+		gw  string
+		dst machine
+		rds []string
 	}{
-		{"gw-a1", "fd00:dc1:b::", mB, []string{"10.0.1.16:4011", "10.0.1.17:4011"}},
-		{"gw-b2", "fd00:dc1:a::", mA2, []string{"10.0.0.16:3982", "10.0.0.17:3982"}},
+		{"gw-a1", mB, []string{"10.0.1.16:4011", "10.0.1.17:4011"}},
+		{"gw-b2", mA2, []string{"10.0.0.16:3982", "10.0.0.17:3982"}},
 	} {
 		for _, rd := range c.rds {
 			t.Run(c.gw+"/"+rd, func(t *testing.T) {
 				t.Parallel()
 				waitFor(t, converge, func() error {
-					out, err := lab.Vtysh(c.gw, "show bgp ipv4 vpn rd "+rd+" "+c.dst.net4)
+					out, err := lab.Vtyctl(c.gw, "show bgp vpnv4 "+c.dst.net4)
 					if err != nil {
 						return err
 					}
-					// FRR shows the SID as locator + label (transposition);
-					// 10.6 appends ", sid structure=...", 10.4 ends the line
-					if !strings.Contains(out, "Remote SID: "+c.loc+",") && !strings.Contains(out, "Remote SID: "+c.loc+"\n") {
-						return fmt.Errorf("no path via rd %s with SID in %s:\n%s", rd, c.loc, out)
+					// one block per RD
+					_, block, _ := strings.Cut(out, "Route Distinguisher: "+rd+"\n")
+					block, _, _ = strings.Cut(block, "Route Distinguisher: ")
+					if !strings.Contains(block, "Remote SID: "+c.dst.sid+" ") {
+						return fmt.Errorf("no path via rd %s with SID %s:\n%s", rd, c.dst.sid, out)
 					}
 					return nil
 				})
@@ -73,17 +74,13 @@ func TestGatewaysPeerWithTheirExit(t *testing.T) {
 	for _, g := range gateways {
 		t.Run(g.name, func(t *testing.T) {
 			t.Parallel()
-			var sum struct {
-				Peers map[string]struct {
-					State string `json:"state"`
-				} `json:"peers"`
-			}
-			if err := lab.VtyshJSON(g.name, "show bgp ipv4 vpn summary", &sum); err != nil {
-				t.Fatal(err)
-			}
-			if len(sum.Peers) != 2 || sum.Peers["uplink0"].State != "Established" || sum.Peers["uplink1"].State != "Established" {
-				t.Fatalf("want exactly the two exit sessions (uplink0/1, Established), got %+v", sum.Peers)
-			}
+			waitFor(t, converge, func() error {
+				peers, err := lab.ZebraVPNPeers(g.name)
+				if err != nil || len(peers) != 2 || peers["uplink0"] != "Established" || peers["uplink1"] != "Established" {
+					return fmt.Errorf("want exactly the two exit sessions (Established), got %v %v", peers, err)
+				}
+				return nil
+			})
 		})
 	}
 	// the exits hold the routes of every gateway (relay), but import none
@@ -112,7 +109,7 @@ func TestExitFailover(t *testing.T) {
 		exit string
 		ifs  []string
 	}{
-		{"exit-a1", []string{"swp1", "swp2", "swp3", "swp4", "swp5"}},
+		{"exit-a1", []string{"swp1", "swp2", "swp3", "swp4"}},
 		{"exit-b2", []string{"swp1", "swp2", "swp3", "swp4"}},
 	} {
 		t.Run(c.exit, func(t *testing.T) {
@@ -167,9 +164,8 @@ func TestGatewaysAreNotTransit(t *testing.T) {
 }
 
 // The transport stays out of the fabric: no leaf or spine has a route into the
-// locator block, in any table. In default-VRF mode (partition B) this depends
-// on the exits announcing locators only to gateways and core; in DCI-network
-// mode (partition A) the transport VRF doesn't exist on them at all.
+// locator block, in any table. This depends on the exits announcing locators only
+// to gateways and core.
 func TestFabricHasNoTransportRoutes(t *testing.T) {
 	for _, n := range []string{"leaf-a", "spine-a", "leaf-b", "spine-b", "leaf-c", "spine-c"} {
 		t.Run(n, func(t *testing.T) {
@@ -184,44 +180,6 @@ func TestFabricHasNoTransportRoutes(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// The core announces each exit link only what its VRF needs (route-maps in
-// configs/core/frr.conf): exit-a1/a2's default VRF gets the exit loopbacks
-// for the VPN relay, never the locator block; their DCI VRF gets the block,
-// never the exit loopbacks.
-func TestCoreAnnouncesPerVRF(t *testing.T) {
-	for _, exit := range []string{"exit-a1", "exit-a2"} {
-		for _, c := range []struct {
-			vrf, want, never string
-		}{
-			{"", "2001:db8:e::b1", "fd00:dc1:"},
-			{"vrf104100", "fd00:dc1:b::/48", "2001:db8:e::"},
-		} {
-			t.Run(exit+"/"+c.vrf, func(t *testing.T) {
-				t.Parallel()
-				args := []string{"ip", "-6", "route", "show"}
-				if c.vrf != "" {
-					args = append(args, "vrf", c.vrf)
-				}
-				waitFor(t, converge, func() error {
-					out, err := lab.Exec(exit, args...)
-					if err != nil {
-						return err
-					}
-					if !strings.Contains(out, c.want) {
-						return fmt.Errorf("no route to %s:\n%s", c.want, out)
-					}
-					for _, l := range strings.Split(out, "\n") {
-						if strings.HasPrefix(l, c.never) && !strings.Contains(l, "dev lo ") {
-							return fmt.Errorf("unexpected route: %s", l)
-						}
-					}
-					return nil
-				})
-			})
-		}
 	}
 }
 

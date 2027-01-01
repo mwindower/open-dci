@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// A network dropped from the config is removed completely: FRR VRF, BGP
+// A network dropped from the config is removed completely: VRF and BGP
 // instance and the kernel devices. The extra network is applied once by hand;
 // the sidecar, running with the real config and sharing the state file, has
 // to clean it up.
@@ -26,11 +26,11 @@ func TestRemovesProvisionedNetwork(t *testing.T) {
 			t.Fatalf("%s was not provisioned: %v", dev, err)
 		}
 	}
-	if out, _ := lab.Vtysh(node, "show running-config"); !containsAll(out, "vrf vrf"+vni+"\n vni "+vni, "router bgp 4200000026 vrf vrf"+vni) {
+	if out, _ := lab.ZebraConfig(node); !containsAll(out, "router bgp vrf vrf"+vni+" afi-safi evpn l3vni "+vni, "vrf vrf"+vni+" ipv4 route-target import 65535:1099") {
 		t.Fatalf("extra network was not applied:\n%s", out)
 	}
 	waitFor(t, heal, func() error {
-		out, err := lab.Vtysh(node, "show running-config")
+		out, err := lab.ZebraConfig(node)
 		if err != nil {
 			return err
 		}

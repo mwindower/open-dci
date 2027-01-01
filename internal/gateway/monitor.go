@@ -7,7 +7,7 @@ import (
 
 // Monitor publishes what "open-dci run" does and sees, for the metrics and
 // health endpoint (package metrics). Run updates it from its own goroutine;
-// readers get a copy, so they never call into FRR themselves and a scrape
+// readers get a copy, so they never call into zebra-rs themselves and a scrape
 // costs nothing.
 type Monitor struct {
 	// OnChange, if set (before Run starts), is called after every update with
@@ -45,7 +45,6 @@ type Snapshot struct {
 	LastApplied                 int    // how many lines the last of them applied
 	Removals                    uint64 // reconciles that removed stale lines
 	Withdrawals                 uint64 // health checks that withdrew the gateway
-	BestPathRecoveries          uint64 // prefixes without best path whose selection Run re-ran
 	LastReconcile               time.Time
 	LastError                   string
 	// Interval is Run's reconcile interval: a status older than a few
@@ -128,7 +127,7 @@ func (g *Gateway) observe(res Result, err error, state, reason string) {
 			s.Applies++
 			s.LastApplied = len(res.Missing)
 		}
-		if res.Removed != "" {
+		if len(res.Removed) > 0 {
 			s.Removals++
 		}
 	})

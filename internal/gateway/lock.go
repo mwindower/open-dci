@@ -8,7 +8,7 @@ import (
 
 // Reconciles of several processes on one gateway ("open-dci run" and a
 // drain, undrain or apply from the command line) must not overlap: both would
-// send the same removals, and vtysh fails the second batch for lines that are
+// send the same removals, and zebra-rs rejects the second one for lines that are
 // already gone. Reconcile therefore holds an exclusive lock on a file next to
 // the state file; the second one waits and then plans against what the first
 // one left.

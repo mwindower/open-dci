@@ -12,7 +12,7 @@ import (
 	"github.com/mwindower/open-dci/lab/internal/bmp"
 )
 
-// The gateways' FRR (base config, not open-dci) reports its VPN and EVPN
+// The gateways' zebra-rs (base config, not open-dci) reports its VPN and EVPN
 // routes with BMP to the station on the core (lab/cmd/bmpstation).
 
 // bmpPeers returns what the station has from a gateway.

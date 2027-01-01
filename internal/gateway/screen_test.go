@@ -12,6 +12,7 @@ import (
 
 	"github.com/mwindower/open-dci/internal/config"
 	"github.com/mwindower/open-dci/internal/kernel"
+	"github.com/mwindower/open-dci/internal/zebra"
 )
 
 func TestKernelConflict(t *testing.T) {
@@ -45,47 +46,37 @@ func TestKernelConflict(t *testing.T) {
 	}
 }
 
-const screenRunning = `router bgp 4200000016
- bgp router-id 10.0.0.16
-exit
-!
-router bgp 4200000016 vrf vrf104100
-exit
-!
-router bgp 4200000016 vrf vrf3981
-exit
-!
-vrf vrf104100
- vni 104100
-exit-vrf
-!
-vrf vrf3981
- vni 3981
-exit-vrf
-!
-`
-
-func TestFRRConflict(t *testing.T) {
-	cfg := &config.Config{Networks: []config.Network{{VRF: "vrf3981", VNI: 3981}}}
-	vnis := frrVNIs(screenRunning)
-	if vnis[104100] != "vrf104100" || vnis[3981] != "vrf3981" || len(vnis) != 2 {
-		t.Fatalf("vnis %v", vnis)
+func screenBase(lines ...string) zebra.Base {
+	b, err := zebra.DiscoverBase(append([]string{"set router bgp global as 4200000016"}, lines...), "")
+	if err != nil {
+		panic(err)
 	}
+	return b
+}
+
+var screenRunning = []string{
+	"set router bgp vrf vrf104100", "set router bgp vrf vrf104100 afi-safi evpn l3vni 104100",
+	"set router bgp vrf vrf3981", "set router bgp vrf vrf3981 afi-safi evpn l3vni 3981",
+}
+
+func TestZebraConflict(t *testing.T) {
+	cfg := &config.Config{Networks: []config.Network{{VRF: "vrf3981", VNI: 3981}}}
+	base := screenBase(screenRunning...)
+	mine := map[string]bool{"vrf3981": true}
 	for _, c := range []struct {
-		name string
-		n    config.Network
-		prev string
-		want string
+		name  string
+		n     config.Network
+		added map[string]bool
+		want  string
 	}{
-		{"vni of a base vrf", config.Network{VRF: "vrf9", VNI: 104100}, "", "VNI 104100 belongs to FRR vrf vrf104100"},
-		{"own vrf keeps its vni", config.Network{VRF: "vrf3981", VNI: 3981}, "router bgp 4200000016 vrf vrf3981\n", ""},
-		{"vni moving between own vrfs", config.Network{VRF: "vrf9", VNI: 3981}, "", ""},
-		{"base bgp instance", config.Network{VRF: "vrf104100", VNI: 5}, "", "BGP instance for vrf vrf104100 that open-dci didn't add"},
-		{"bgp instance open-dci added", config.Network{VRF: "vrf3981", VNI: 3981}, "router bgp 4200000016 vrf vrf3981\n", ""},
-		{"new vrf", config.Network{VRF: "vrf7", VNI: 7}, "", ""},
+		{"vni of a base vrf", config.Network{VRF: "vrf9", VNI: 104100}, nil, "VNI 104100 belongs to zebra-rs vrf vrf104100"},
+		{"own vrf keeps its vni", config.Network{VRF: "vrf3981", VNI: 3981}, mine, ""},
+		{"vni moving between own vrfs", config.Network{VRF: "vrf9", VNI: 3981}, nil, ""},
+		{"base bgp instance", config.Network{VRF: "vrf104100", VNI: 5}, nil, "BGP instance for vrf vrf104100 that open-dci didn't add"},
+		{"new vrf", config.Network{VRF: "vrf7", VNI: 7}, nil, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got := frrConflict(c.n, cfg, vnis, screenRunning, c.prev, "4200000016", nil, true)
+			got := zebraConflict(c.n, cfg, base, c.added, nil, true)
 			if c.want == "" && got != "" || !strings.Contains(got, c.want) {
 				t.Fatalf("got %q, want %q", got, c.want)
 			}
@@ -93,7 +84,7 @@ func TestFRRConflict(t *testing.T) {
 	}
 	// the state file is gone, but the kernel VRF is open-dci's
 	own := &netlink.Vrf{LinkAttrs: netlink.LinkAttrs{Name: "vrf3981", Alias: kernel.OwnerAlias}}
-	if got := frrConflict(config.Network{VRF: "vrf3981", VNI: 3981}, cfg, vnis, screenRunning, "", "4200000016", []netlink.Link{own}, false); got != "" {
+	if got := zebraConflict(config.Network{VRF: "vrf3981", VNI: 3981}, cfg, base, nil, []netlink.Link{own}, false); got != "" {
 		t.Fatalf("own vrf without state: %q", got)
 	}
 }
@@ -112,7 +103,7 @@ func TestScreen(t *testing.T) {
 		}
 		return out
 	}
-	g.screen(screenRunning)
+	g.screen(screenBase(screenRunning...))
 	if got := strings.Join(vrfs(), " "); got != "vrf1 vrf7" {
 		t.Fatalf("screened: %s", got)
 	}
@@ -120,7 +111,7 @@ func TestScreen(t *testing.T) {
 		t.Fatalf("blocked: %+v", b)
 	}
 	// the next round screens the wanted config again, not the screened one
-	g.screen(strings.Replace(screenRunning, " vni 104100\n", "", 1))
+	g.screen(screenBase(screenRunning[2:]...))
 	if got := strings.Join(vrfs(), " "); got != "vrf1 vrf9 vrf7" || len(g.Blocked()) != 0 {
 		t.Fatalf("after the conflict: %s, blocked %v", got, g.Blocked())
 	}
@@ -128,7 +119,7 @@ func TestScreen(t *testing.T) {
 		t.Fatal("without conflicts, Config is the wanted config")
 	}
 	// takeAPI doesn't take the unscreened config for a new one
-	g.screen(screenRunning)
+	g.screen(screenBase(screenRunning...))
 	g.latest = wanted
 	g.takeAPI()
 	if g.Config == wanted {

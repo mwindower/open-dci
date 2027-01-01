@@ -26,7 +26,7 @@ type Config struct {
 	// Transport defines where the SRv6 transport (locators, gateway loopbacks)
 	// is routed: in an EVPN VRF (a DCI network) or in the default VRF.
 	Transport Transport `json:"transport"`
-	// Peers are the remote gateways (VPNv4/v6 sessions).
+	// Peers are the exits or remote gateways (VPNv4/v6 sessions).
 	Peers []Peer `json:"peers"`
 	// Networks are the tenant VRFs to stitch. More can come from the API
 	// (open-dci run --api-listen).
@@ -52,10 +52,10 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 func (d Duration) MarshalJSON() ([]byte, error) { return json.Marshal(d.String()) }
 
 type Gateway struct {
-	// ASN of the existing "router bgp" instance. Optional: discovered from FRR.
+	// ASN of the existing "router bgp" instance. Optional: discovered from zebra-rs.
 	ASN uint32 `json:"asn,omitempty"`
 	// RouterID of the existing BGP instance, used for route distinguishers.
-	// Optional: discovered from FRR.
+	// Optional: discovered from zebra-rs.
 	RouterID string `json:"routerID,omitempty"`
 	// Locator is this gateway's SRv6 locator, e.g. fd00:dc1:a::/48. Redundant
 	// gateways of a partition share it (anycast): with pinned SIDs
@@ -125,10 +125,6 @@ type Peer struct {
 	// Address is the remote gateway's loopback.
 	Address string `json:"address,omitempty"`
 	ASN     uint32 `json:"asn,omitempty"`
-	// MaxPrefixes limits the VPN prefixes accepted from the peer per address
-	// family (default 10000). FRR tears the session down when it is exceeded.
-	// A session to the exit carries the routes of all partitions.
-	MaxPrefixes int `json:"maxPrefixes,omitempty"`
 }
 
 type Network struct {
@@ -148,7 +144,7 @@ type Network struct {
 	// gateways of the network. Aggregates are part of the allowlist.
 	Aggregates []string `json:"aggregates,omitempty"`
 	// Prefixes are further routes of the stitched network, passed as they
-	// are, in FRR prefix-list syntax ("10.0.16.0/24 le 32"). Only routes
+	// are, in prefix-list syntax ("10.0.16.0/24 le 32"). Only routes
 	// matching an aggregate or a prefix are exported from and imported into
 	// the VRF; everything else, including a default route unless listed,
 	// stays in its partition. Like the route target, the list is the same on
@@ -162,7 +158,7 @@ type Network struct {
 	// stays in its partition.
 	DefaultRoute string `json:"defaultRoute,omitempty"`
 	// VNI is the tenant's L3VNI in this partition. open-dci provisions the
-	// VRF with it: VRF, bridge, VXLAN device and the FRR VRF with its BGP
+	// VRF with it: VRF, bridge, VXLAN device and its BGP
 	// instance, which joins the partition's EVPN.
 	VNI uint32 `json:"vni"`
 	// Table is the kernel routing table of the VRF (default: the VNI).
@@ -186,10 +182,10 @@ const (
 	DefaultMTU       = 9166
 	DefaultTenantMTU = 9000
 	LocatorName      = "DCI"
-	// DefaultMaxPrefixes is the default VPN prefix limit per peer and family.
-	DefaultMaxPrefixes = 10000
-	MaxVNI             = 1<<24 - 1
-	MaxSIDFunction     = 1<<16 - 1 // 16 function bits
+	MaxVNI           = 1<<24 - 1
+	// MaxSIDFunction is the largest function zebra-rs assigns statically; it
+	// allocates the ones above (0xe000 and up) itself.
+	MaxSIDFunction = 0xdfff
 )
 
 // Tables the kernel reserves (unspec, default, main, local).
@@ -240,11 +236,6 @@ func (c *Config) Default() {
 			n.SID = n.VNI
 		}
 	}
-	for i := range c.Peers {
-		if p := &c.Peers[i]; p.MaxPrefixes == 0 {
-			p.MaxPrefixes = DefaultMaxPrefixes
-		}
-	}
 }
 
 // PrefixRule is one entry of a network's prefix allowlist.
@@ -253,7 +244,7 @@ type PrefixRule struct {
 	Ge, Le int // 0 = not set
 }
 
-// String renders the rule in FRR's canonical prefix-list form.
+// String renders the rule as it is written in the config.
 func (r PrefixRule) String() string {
 	s := r.Prefix.String()
 	if r.Ge != 0 {
@@ -265,8 +256,19 @@ func (r PrefixRule) String() string {
 	return s
 }
 
+// Matches reports whether the rule lets p through.
+func (r PrefixRule) Matches(p netip.Prefix) bool {
+	if p.Addr().Is4() != r.Prefix.Addr().Is4() || p.Bits() < r.Prefix.Bits() || !r.Prefix.Contains(p.Addr()) {
+		return false
+	}
+	if r.Ge == 0 && r.Le == 0 {
+		return p.Bits() == r.Prefix.Bits()
+	}
+	return p.Bits() >= r.Ge && (r.Le == 0 || p.Bits() <= r.Le)
+}
+
 // ParsePrefixRule parses "PREFIX [ge N] [le N]": the prefix alone matches
-// exactly, ge/le extend it to more-specific prefixes as in FRR.
+// exactly, ge/le extend it to more-specific prefixes.
 func ParsePrefixRule(s string) (PrefixRule, error) {
 	f := strings.Fields(s)
 	if len(f) == 0 {
@@ -371,7 +373,7 @@ var (
 )
 
 // Validate checks the config for consistency. It does not look at the system;
-// see the gateway package for checks against the running kernel and FRR.
+// see the gateway package for checks against the running kernel and zebra-rs.
 func (c *Config) Validate() error {
 	var errs []string
 	fail := func(format string, a ...any) { errs = append(errs, fmt.Sprintf(format, a...)) }
@@ -449,14 +451,11 @@ func (c *Config) Validate() error {
 	}
 
 	if len(c.Peers) == 0 {
-		fail("peers: at least one remote gateway is required")
+		fail("peers: at least one exit or remote gateway is required")
 	}
 	seenPeer := map[netip.Addr]bool{}
 	seenIf := map[string]bool{}
 	for i, p := range c.Peers {
-		if p.MaxPrefixes < 1 {
-			fail("peers[%d].maxPrefixes: must be at least 1", i)
-		}
 		if p.Interface != "" {
 			switch {
 			case p.Address != "" || p.ASN != 0:
@@ -471,16 +470,16 @@ func (c *Config) Validate() error {
 		}
 		a, err := netip.ParseAddr(p.Address)
 		switch {
-		case err != nil || !a.Is6():
+		case err != nil || !a.Is6() || a.Zone() != "" || a.Is4In6():
 			fail("peers[%d].address: must be an IPv6 address: %q", i, p.Address)
 		case seenPeer[a]:
 			fail("peers[%d].address: duplicate %s", i, a)
 		case loc.IsValid() && loc.Contains(a):
 			fail("peers[%d].address: %s is inside the own locator", i, a)
-		case c.Gateway.LoopbackAddress != "" && a.String() == c.Gateway.LoopbackAddress:
+		case p.Address == c.Gateway.LoopbackAddress:
 			fail("peers[%d].address: %s is the own loopback", i, a)
 		case block.IsValid() && !block.Contains(a):
-			fail("peers[%d].address: %s is outside gateway.locatorBlock %s (remote loopbacks live in their locators)", i, a, block)
+			fail("peers[%d].address: %s is outside gateway.locatorBlock %s (the ingress filter drops its packets)", i, a, block)
 		}
 		seenPeer[a] = true
 		if p.ASN == 0 {
@@ -529,9 +528,9 @@ func (c *Config) Validate() error {
 		seenVNI[n.VNI], seenTable[n.Table] = true, true
 		switch {
 		case n.SID == 0:
-			fail("networks[%d].sid: required when the vni doesn't fit 16 bits", i)
+			fail("networks[%d].sid: required when the vni is larger than 57343", i)
 		case n.SID > MaxSIDFunction:
-			fail("networks[%d].sid: %d is larger than %d (16 function bits)", i, n.SID, MaxSIDFunction)
+			fail("networks[%d].sid: %d is larger than %d (the functions above are zebra-rs's own)", i, n.SID, MaxSIDFunction)
 		case seenSID[n.SID]:
 			fail("networks[%d].sid: %d used twice", i, n.SID)
 		}
@@ -588,7 +587,7 @@ func (g Gateway) Loopback() netip.Addr {
 	return netip.MustParsePrefix(g.Locator).Masked().Addr().Next()
 }
 
-// Neighbor is the peer's name in FRR: the interface or the address.
+// Neighbor is the peer's name in zebra-rs: the interface or the address.
 func (p Peer) Neighbor() string {
 	if p.Interface != "" {
 		return p.Interface
@@ -609,6 +608,19 @@ func (c *Config) RDFor(n Network, routerID string) string {
 		return n.RD
 	}
 	return fmt.Sprintf("%s:%d", routerID, n.SID)
+}
+
+// SIDAddr returns the network's End.DT46 SID: the function follows the locator.
+// The config must have been validated.
+func (c *Config) SIDAddr(n Network) netip.Addr {
+	loc := netip.MustParsePrefix(c.Gateway.Locator)
+	a := loc.Addr().As16()
+	for i := range 16 {
+		if bit := loc.Bits() + i; n.SID>>(15-i)&1 == 1 {
+			a[bit/8] |= 1 << (7 - bit%8)
+		}
+	}
+	return netip.AddrFrom16(a)
 }
 
 // LocatorNode returns the locator's node part (the bits between block and
@@ -720,14 +732,11 @@ func (c *Config) WithNetworks(nets []Network) (*Config, []Skipped) {
 }
 
 // AssignSIDs pins the SID function of networks that have none: the VNI if it
-// fits 16 bits and is free, otherwise a hash of the VNI, probing upwards.
+// is a usable function (MaxSIDFunction) and free, otherwise a hash of the VNI, probing upwards.
 // Networks are served oldest first (ages, then VNI), so a new network never
 // moves the SID of an existing one; only removing a network can move a
 // younger one that had to probe past it. Static networks keep theirs. The
 // result is deterministic, so both gateways of a pair assign the same SIDs.
-//
-// The function can't simply be wider than 16 bits: FRR 10.4.1 transposes it
-// into the VPN route's label field and gets it wrong beyond 16 bits.
 func AssignSIDs(nets []Network, ages []time.Time, static []Network) {
 	used := map[uint32]bool{}
 	for _, n := range static {

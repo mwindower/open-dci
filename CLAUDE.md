@@ -2,6 +2,17 @@
 
 Guidance for AI agents working in this repository.
 
+## This branch: spike/zebra-rs
+
+The gateways run zebra-rs instead of FRR; everything else in the lab stays on FRR. Read
+`docs/zebra-rs-spike.md` first: it overrides what this file says about FRR *on the gateways*
+(`internal/frr` → `internal/zebra`, `vtysh` → `vtyctl`, base config
+`lab/configs/gw-*/zebra-rs.yaml`). `make zebra-image` builds the gateway
+image. Capture `internal/zebra/testdata/gw-a1.running.formal` with
+`vtyctl show "show running-config formal"`. The website and packaging aren't ported.
+All three partitions use the default-VRF transport here, partition A too (no `vrf104100`, no
+`swp5`); the DCI-network mode only has unit tests (`internal/zebra/testdata/dci-network.yaml`).
+
 ## What this is
 
 `open-dci` stitches tenant VRFs across independent EVPN/VXLAN domains (e.g. metal-stack
@@ -89,8 +100,8 @@ Scope decisions, which should not be revisited without the user:
     tables as JSON on `:5001`). `pre-policy` stays empty without `soft-reconfiguration inbound`.
   - `lab/cmd/dcibench` + `lab/internal/bench` (docs/throughput.md): the throughput benchmark,
     independent of the containerlab lab. It builds a gateway without FRR from
-    `gateway.EnsureKernel` plus static copies of the routes FRR installs
-    (`frrRoutes`, keep it in line with `docs/lab-routing.md`).
+    `gateway.EnsureKernel` plus static copies of the routes zebra-rs or FRR installs
+    (`-routes`, `staticRoutes`; keep it in line with `docs/lab-routing.md`).
   - e2e tests: `lab/*_test.go`, build tag `e2e`.
 - Documentation comes in two parts:
   - `website/`: the **user** documentation (Docusaurus, published to GitHub Pages by

@@ -11,6 +11,7 @@ package node
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 
@@ -41,6 +42,8 @@ type Spec struct {
 	// Sidecars are commands started in the background right before FRR,
 	// e.g. open-dci on the gateways. Their output goes to the container log.
 	Sidecars [][]string `json:"sidecars,omitempty"`
+	// Daemon is the routing daemon to run instead of FRR (the zebra-rs spike).
+	Daemon []string `json:"daemon,omitempty"`
 }
 
 type VRF struct {
@@ -55,15 +58,18 @@ type Bridge struct {
 
 type VNI struct {
 	VNI          uint32   `json:"vni"`
-	VLAN         uint16   `json:"vlan"`
+	VLAN         uint16   `json:"vlan,omitempty"` // only with Spec.Bridge
 	VRF          string   `json:"vrf"`
 	Local        string   `json:"local"` // VTEP source address
 	MTU          int      `json:"mtu,omitempty"`
 	SVIAddresses []string `json:"sviAddresses,omitempty"`
+	// MAC of the plain bridge: zebra-rs announces a configured router MAC
+	MAC string `json:"mac,omitempty"`
 }
 
-func (v VNI) VxlanName() string { return fmt.Sprintf("vni%d", v.VNI) }
-func (v VNI) SVIName() string   { return fmt.Sprintf("vlan%d", v.VNI) }
+func (v VNI) VxlanName() string  { return fmt.Sprintf("vni%d", v.VNI) }
+func (v VNI) BridgeName() string { return fmt.Sprintf("br%d", v.VNI) } // plain bridge
+func (v VNI) SVIName() string    { return fmt.Sprintf("vlan%d", v.VNI) }
 
 // FilterRule drops packets that match all given fields.
 type FilterRule struct {
@@ -104,15 +110,18 @@ func (s *Spec) Validate() error {
 		}
 		vrfs[v.Name], tables[v.Table] = true, true
 	}
-	if len(s.VNIs) > 0 && s.Bridge == nil {
-		return fmt.Errorf("vnis require a bridge")
-	}
 	for _, v := range s.VNIs {
+		if (v.VLAN != 0) != (s.Bridge != nil) {
+			return fmt.Errorf("vni %d: a vlan and the VLAN-aware bridge go together", v.VNI)
+		}
 		if !vrfs[v.VRF] {
 			return fmt.Errorf("vni %d: unknown vrf %q", v.VNI, v.VRF)
 		}
 		if _, err := netip.ParseAddr(v.Local); err != nil {
 			return fmt.Errorf("vni %d: local: %w", v.VNI, err)
+		}
+		if _, err := net.ParseMAC(v.MAC); v.MAC != "" && err != nil {
+			return fmt.Errorf("vni %d: %w", v.VNI, err)
 		}
 		if err := prefixes(v.SVIAddresses); err != nil {
 			return fmt.Errorf("vni %d: %w", v.VNI, err)

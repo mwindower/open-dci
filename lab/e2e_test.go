@@ -38,13 +38,21 @@ type machine struct {
 	net4, net6 string
 }
 
+// exit returns an exit of the machine's partition.
+func (m machine) exit() string { return "exit-" + m.gws[0][3:4] + "1" }
+
+// rdOf returns the route distinguisher of a machine's VRF on a gateway.
+func rdOf(gw string, m machine) string {
+	return fmt.Sprintf("10.0.%d.1%c:%s", gw[3]-'a', '5'+gw[4]-'0', m.vni)
+}
+
 var (
 	pairA = []string{"gw-a1", "gw-a2"}
 	pairB = []string{"gw-b1", "gw-b2"}
 	pairC = []string{"gw-c1", "gw-c2"}
 
 	gateways = []gateway{
-		{"gw-a1", "vrf104100", "fd00:dc1:b::/48"}, {"gw-a2", "vrf104100", "fd00:dc1:b::/48"},
+		{"gw-a1", "", "fd00:dc1:b::/48"}, {"gw-a2", "", "fd00:dc1:b::/48"},
 		{"gw-b1", "", "fd00:dc1:a::/48"}, {"gw-b2", "", "fd00:dc1:a::/48"},
 		{"gw-c1", "", "fd00:dc1:a::/48"}, {"gw-c2", "", "fd00:dc1:b::/48"},
 	}
@@ -87,8 +95,8 @@ func TestControlPlane(t *testing.T) {
 			t.Run("l3vni-up/"+gw+"/"+m.vni, func(t *testing.T) {
 				t.Parallel()
 				labtest.Eventually(t, converge, labtest.Contains(func() (string, error) {
-					return lab.Vtysh(gw, "show evpn vni "+m.vni)
-				}, "State: Up"))
+					return lab.Exec(gw, "ip", "link", "show", "dcivx"+m.vni, "up")
+				}, "master dcibr"+m.vni))
 			})
 			// the pinned SID (function = VNI) into table = VNI, the same on
 			// both gateways of the pair (anycast)
@@ -101,8 +109,7 @@ func TestControlPlane(t *testing.T) {
 		}
 	}
 
-	// the remote locator arrives in the transport VRF (pair A: via the DCI
-	// network) or in the default VRF (pair B: via the IPv6 underlay)
+	// the remote locator arrives via the IPv6 underlay
 	for _, g := range gateways {
 		t.Run("remote-locator-reachable/"+g.name, func(t *testing.T) {
 			t.Parallel()
@@ -121,14 +128,9 @@ func TestControlPlane(t *testing.T) {
 			t.Run("evpn-to-vpn-with-sid/"+gw+"/"+src.net4, func(t *testing.T) {
 				t.Parallel()
 				labtest.Eventually(t, converge, labtest.Contains(func() (string, error) {
-					return lab.Vtysh(gw, "show bgp ipv4 vpn "+src.net4)
+					return lab.Vtysh(src.exit(), "show bgp ipv4 vpn rd "+rdOf(gw, src)+" "+src.net4)
 				}, "Remote SID"))
-				labtest.Eventually(t, converge, func() error {
-					if hasRoute(gw, "ipv4 vpn", src.v4+"/32") {
-						return fmt.Errorf("%s exports the host route %s", gw, src.v4)
-					}
-					return nil
-				})
+				labtest.Eventually(t, converge, absent(src.exit(), "ipv4 vpn", src.v4+"/32"))
 			})
 			// remote machines via SRv6 to the remote pair's anycast SID, never
 			// via the partner gateway's re-announcement in the fabric
@@ -187,9 +189,7 @@ func TestDataPlane(t *testing.T) {
 }
 
 // Machines use MTU 9000 as in metal-stack. On the way the packet grows to 9064
-// (SRv6 incl. SRH) and, in gw-a's DCI network, to 9114 (VXLAN; uplinks 9216).
-// With the base config's 9000 on the DCI devices these packets would be
-// silently dropped; open-dci raises them to 9166.
+// (SRv6 incl. SRH); the uplinks have 9216.
 func TestMTU(t *testing.T) {
 	const machineMTU = 9000
 	for _, c := range []struct {

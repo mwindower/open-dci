@@ -4,7 +4,7 @@ BIN     := lab/bin
 CLAB    ?= containerlab   # CI: CLAB="sudo containerlab"
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: build test lint labnode lab-image proto proto-check docs-svg website website-serve lab-up lab-check lab-check-quick lab-perf bench-build bench-local lab-down lab-redeploy lab-redeploy-quick lab-capture
+.PHONY: build test lint labnode lab-image zebra-image proto proto-check docs-svg website website-serve lab-up lab-check lab-check-quick lab-perf bench-build bench-local lab-down lab-redeploy lab-redeploy-quick lab-capture
 
 build:            ## open-dci and dci-controller binaries (static)
 	CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$(VERSION)" -o $(BIN)/open-dci ./cmd/open-dci
@@ -48,7 +48,15 @@ LAB_IMAGE := open-dci-lab:frr-10.4.1
 lab-image:        ## the lab's node image: FRR plus the tools the e2e tests need (lab/Dockerfile)
 	docker build -q -t $(LAB_IMAGE) --build-arg FRR_IMAGE=$(FRR_IMAGE) lab
 
-lab-up: build labnode lab-image   ## deploy the lab; the gateways run open-dci, the core dci-controller as sidecar
+# The gateways' image. The commit is the release v26.12.5, the first one with
+# gateway-pe (zebra-rs #2982-#2986). Keep the tag in lab/topology.clab.yml.
+ZEBRA_RS_COMMIT ?= 3fa47f26e3058de357ef8e99990ec44d86325dc6
+ZEBRA_IMAGE     := open-dci-lab:zebra-rs-26.12.5
+
+zebra-image:      ## the gateways' image: zebra-rs from source (lab/zebra/Dockerfile; ~10 min once, then cached)
+	docker build -q -t $(ZEBRA_IMAGE) --build-arg ZEBRA_RS_COMMIT=$(ZEBRA_RS_COMMIT) lab/zebra
+
+lab-up: build labnode lab-image zebra-image   ## deploy the lab; the gateways run open-dci, the core dci-controller as sidecar
 	$(CLAB) deploy -t $(TOPO)
 
 lab-check:        ## all e2e tests against the running lab (~5 min)
@@ -58,7 +66,7 @@ lab-check:        ## all e2e tests against the running lab (~5 min)
 # anything (control and data plane, isolation, health, metrics, status, the
 # controller and the API). For every PR and local work; failover, drain,
 # withdrawal, self-healing and filter tests run in the full lab-check.
-QUICK_TESTS := TestControllerStitchesTenant2|TestAPI|TestAPIConflictsSetAside|TestApplyKeepsSIDs|TestControlPlane|TestDataPlane|TestMTU|TestTenantIsolation|TestNoFallThrough|TestGatewaysHealthy|TestMetrics|TestOpenTelemetry|TestBMP|TestStatusRoutes|TestType5Hygiene|TestBothPathsSameSID|TestGatewaysPeerWithTheirExit|TestGatewaysAreNotTransit|TestFabricHasNoTransportRoutes|TestCoreAnnouncesPerVRF|TestExitLadder|TestAggregation|TestRouteTargetChange
+QUICK_TESTS := TestControllerStitchesTenant2|TestAPI|TestAPIConflictsSetAside|TestApplyKeepsSIDs|TestControlPlane|TestDataPlane|TestMTU|TestTenantIsolation|TestNoFallThrough|TestGatewaysHealthy|TestMetrics|TestOpenTelemetry|TestBMP|TestStatusRoutes|TestType5Hygiene|TestBothPathsSameSID|TestGatewaysPeerWithTheirExit|TestGatewaysAreNotTransit|TestFabricHasNoTransportRoutes|TestExitLadder|TestAggregation|TestRouteTargetChange
 
 lab-check-quick:  ## the quick, non-disruptive e2e subset (~1-2 min)
 	go test -tags e2e -count=1 -v -timeout 15m -run '^($(QUICK_TESTS))$$' ./lab/

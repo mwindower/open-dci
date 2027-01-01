@@ -9,16 +9,18 @@ real NIC yet**.
 
 ## What is measured
 
-The device under test (DUT) is a gateway's kernel data path without FRR, in a network
+The device under test (DUT) is a gateway's kernel data path without a routing daemon, in a network
 namespace of its own:
 
 - open-dci's own code provisions the tenant VRFs, the ingress filter, the sysctls and, in
   DCI network mode, the veth. The base config's DCI network comes from the lab's node setup.
-- The routes FRR would install are static: the encapsulation routes (`encap seg6 mode
+- The routes the routing daemon would install are static, `-routes zebra-rs` (nexthop objects
+  and groups, the default on this branch) or `-routes frr` (next hops in the routes): the encapsulation routes (`encap seg6 mode
   encap`, one segment), the End.DT46 SIDs, the type-5 routes with their neighbour and FDB
   entries, and the SRv6 source address. They were compared with those of the lab's
-  gw-a1 and gw-b1. Differences: one uplink instead of ECMP over two, and one route per
-  direction and tenant.
+  gw-a1 and gw-b1. Differences: the two ECMP next hops (`-paths`) are on one port instead of
+  two uplinks, and there is one route per direction and tenant. The results below, except
+  [FRR's and zebra-rs's routes](#results-frrs-and-zebra-rss-routes), are with FRR's routes and one path.
 
 The generator plays the leaf and the remote gateway over **one** port, as a gateway's
 uplink carries both sides:
@@ -179,3 +181,21 @@ read these as lower bounds, in Mpps, encap / decap:
 |---|---|---|
 | 1, no RPS | 0.49 / 0.46 | 0.33 / 0.24 |
 | 4, and one receiving | 1.94 / 0.28 (too low, see above) | 0.99 / 0.95 |
+
+## Results: FRR's and zebra-rs's routes
+
+Does it matter for forwarding which daemon installed the routes? Same laptop and settings as
+above, default VRF, 64 B, one tenant of 16, 1024 flows, 2 s per measurement. Highest rate under
+overload (`max`), in Mpps, lowest and highest of three rounds (FRR with two paths: six); the
+variants took turns.
+
+| Routes | Paths | 1 core, encap | 1 core, decap | 4 cores (RPS), encap | 4 cores (RPS), decap |
+|---|---|---|---|---|---|
+| FRR | 1 | 0.41–0.42 | 0.43–0.46 | 1.93–1.95 | 2.05–2.06 |
+| FRR | 2 | 0.39–0.42 | 0.41–0.45 | 1.85–1.90 | 1.98–2.08 |
+| zebra-rs | 1 | 0.41–0.43 | 0.42–0.45 | 1.91–1.92 | 1.98–2.01 |
+| zebra-rs | 2 | 0.41 | 0.42–0.44 | 1.81–1.87 | 1.98–1.99 |
+
+**No practical difference.** With the same number of paths, the medians are within 4 %, about as much as the
+rounds of one variant differ. ECMP costs up to about 4 % of the encapsulation rate, with either
+daemon. The rates are a few percent below the older ones above, with FRR's routes as well.

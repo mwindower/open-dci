@@ -3,32 +3,28 @@ package kernel
 import (
 	"net"
 	"net/netip"
+	"slices"
 
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 )
 
 // EncapSIDs returns the SIDs the routes of a (tenant VRF) table encapsulate
-// to: the first segment of every seg6 encap route, without duplicates.
+// to, without duplicates.
 func EncapSIDs(table uint32) ([]netip.Addr, error) {
-	seen := map[netip.Addr]bool{}
+	routes, err := TableRoutes(table)
+	if err != nil {
+		return nil, err
+	}
 	var out []netip.Addr
-	for _, family := range []int{netlink.FAMILY_V4, netlink.FAMILY_V6} {
-		routes, err := netlink.RouteListFiltered(family, &netlink.Route{Table: int(table)}, netlink.RT_FILTER_TABLE)
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range routes {
-			enc, ok := r.Encap.(*netlink.SEG6Encap)
-			if !ok || len(enc.Segments) == 0 {
-				continue
-			}
-			if a, ok := netip.AddrFromSlice(enc.Segments[0]); ok && !seen[a] {
-				seen[a] = true
+	for _, sids := range routes {
+		for _, s := range sids {
+			if a, err := netip.ParseAddr(s); err == nil && !slices.Contains(out, a) {
 				out = append(out, a)
 			}
 		}
 	}
+	slices.SortFunc(out, netip.Addr.Compare)
 	return out, nil
 }
 

@@ -1,15 +1,15 @@
 # open-dci config of gw-a1: one of the two redundant gateways at exit-a. Both share
 # the locator (anycast) and pin their SIDs, so remote gateways reach either one
-# with the same SID. The SRv6 transport runs in the DCI network of the base config.
+# with the same SID. The SRv6 transport runs in the default VRF (underlay).
 gateway:
   locator: fd00:dc1:a::/48        # shared by gw-a1 and gw-a2 (anycast); SIDs fd00:dc1:a:<sid>::
   loopback: fd00:dc1:ff::a1        # this gateway's own address: SRv6 encap source
   locatorBlock: fd00:dc1::/32     # all gateways' locators and loopbacks
   vxlanSources: [10.0.0.0/24]     # partition A's VTEPs (loopbacks): VXLAN from elsewhere is dropped
-transport:
-  vrf: vrf104100                  # DCI network (base config) carrying the SRv6 transport
-peers:                           # the sessions to both exits (base config); the
-  - interface: uplink0            # exits relay the VPN routes between the partitions
+# no transport.vrf: open-dci announces locator and loopback to the default BGP
+# instance's IPv6 peers (exit-a)
+peers:                           # VPNv4/v6 on the base config's sessions to the exits,
+  - interface: uplink0            # which relay the VPN routes between the partitions
   - interface: uplink1
 networks:
   - vrf: vrf3981                  # created by open-dci (kernel table 3981 = the VNI)

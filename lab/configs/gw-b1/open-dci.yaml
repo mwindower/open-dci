@@ -8,8 +8,8 @@ gateway:
   vxlanSources: [10.0.1.0/24]     # partition B's VTEPs (loopbacks): VXLAN from elsewhere is dropped
 # no transport.vrf: open-dci announces locator and loopback to the default BGP
 # instance's IPv6 peers (exit-b)
-peers:                           # the sessions to both exits (base config); the
-  - interface: uplink0            # exits relay the VPN routes between the partitions
+peers:                           # VPNv4/v6 on the base config's sessions to the exits,
+  - interface: uplink0            # which relay the VPN routes between the partitions
   - interface: uplink1
 networks:
   - vrf: vrf4011                  # created by open-dci (kernel table 4011 = the VNI)

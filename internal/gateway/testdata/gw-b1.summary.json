@@ -1,0 +1,182 @@
+{
+  "router_id": "10.0.1.16",
+  "local_as": 4200000026,
+  "afi_safis": [
+    {
+      "afi_safi": "IPv4 Unicast",
+      "rib_entries": 5,
+      "peers": [
+        {
+          "neighbor": "uplink0",
+          "interface": "uplink0",
+          "remote_as": 4200000024,
+          "msg_rcvd": 1310,
+          "msg_sent": 1140,
+          "up_down": "00:05:12",
+          "state": "4",
+          "session_state": "Established",
+          "established_msec": 312707,
+          "local_as": 4200000026,
+          "hostname": "exit-b1",
+          "pfx_rcvd": 4,
+          "pfx_sent": 1
+        },
+        {
+          "neighbor": "uplink1",
+          "interface": "uplink1",
+          "remote_as": 4200000028,
+          "msg_rcvd": 1320,
+          "msg_sent": 1150,
+          "up_down": "00:05:12",
+          "state": "4",
+          "session_state": "Established",
+          "established_msec": 312707,
+          "local_as": 4200000026,
+          "hostname": "exit-b2",
+          "pfx_rcvd": 4,
+          "pfx_sent": 1
+        }
+      ]
+    },
+    {
+      "afi_safi": "VPNv4 Unicast",
+      "rib_entries": 6,
+      "peers": [
+        {
+          "neighbor": "10.0.1.14",
+          "remote_as": 4200000024,
+          "msg_rcvd": 96,
+          "msg_sent": 68,
+          "up_down": "00:02:54",
+          "state": "8",
+          "session_state": "Established",
+          "established_msec": 174446,
+          "local_as": 4200000026,
+          "hostname": "exit-b1",
+          "pfx_rcvd": 8,
+          "pfx_sent": 0
+        },
+        {
+          "neighbor": "10.0.1.18",
+          "remote_as": 4200000028,
+          "msg_rcvd": 96,
+          "msg_sent": 68,
+          "up_down": "00:02:54",
+          "state": "8",
+          "session_state": "Established",
+          "established_msec": 174445,
+          "local_as": 4200000026,
+          "hostname": "exit-b2",
+          "pfx_rcvd": 8,
+          "pfx_sent": 0
+        }
+      ]
+    },
+    {
+      "afi_safi": "IPv6 Unicast",
+      "rib_entries": 15,
+      "peers": [
+        {
+          "neighbor": "uplink0",
+          "interface": "uplink0",
+          "remote_as": 4200000024,
+          "msg_rcvd": 1310,
+          "msg_sent": 1140,
+          "up_down": "00:05:12",
+          "state": "13",
+          "session_state": "Established",
+          "established_msec": 312707,
+          "local_as": 4200000026,
+          "hostname": "exit-b1",
+          "pfx_rcvd": 13,
+          "pfx_sent": 2
+        },
+        {
+          "neighbor": "uplink1",
+          "interface": "uplink1",
+          "remote_as": 4200000028,
+          "msg_rcvd": 1320,
+          "msg_sent": 1150,
+          "up_down": "00:05:12",
+          "state": "13",
+          "session_state": "Established",
+          "established_msec": 312707,
+          "local_as": 4200000026,
+          "hostname": "exit-b2",
+          "pfx_rcvd": 13,
+          "pfx_sent": 2
+        }
+      ]
+    },
+    {
+      "afi_safi": "VPNv6 Unicast",
+      "rib_entries": 0,
+      "peers": [
+        {
+          "neighbor": "10.0.1.14",
+          "remote_as": 4200000024,
+          "msg_rcvd": 96,
+          "msg_sent": 68,
+          "up_down": "00:02:54",
+          "state": "8",
+          "session_state": "Established",
+          "established_msec": 174446,
+          "local_as": 4200000026,
+          "hostname": "exit-b1",
+          "pfx_rcvd": 8,
+          "pfx_sent": 1
+        },
+        {
+          "neighbor": "10.0.1.18",
+          "remote_as": 4200000028,
+          "msg_rcvd": 96,
+          "msg_sent": 68,
+          "up_down": "00:02:54",
+          "state": "8",
+          "session_state": "Established",
+          "established_msec": 174445,
+          "local_as": 4200000026,
+          "hostname": "exit-b2",
+          "pfx_rcvd": 8,
+          "pfx_sent": 1
+        }
+      ]
+    },
+    {
+      "afi_safi": "L2VPN EVPN",
+      "rib_entries": 19,
+      "peers": [
+        {
+          "neighbor": "uplink0",
+          "interface": "uplink0",
+          "remote_as": 4200000024,
+          "msg_rcvd": 1310,
+          "msg_sent": 1140,
+          "up_down": "00:05:12",
+          "state": "4",
+          "session_state": "Established",
+          "established_msec": 312707,
+          "local_as": 4200000026,
+          "hostname": "exit-b1",
+          "pfx_rcvd": 4,
+          "pfx_sent": 4
+        },
+        {
+          "neighbor": "uplink1",
+          "interface": "uplink1",
+          "remote_as": 4200000028,
+          "msg_rcvd": 1320,
+          "msg_sent": 1150,
+          "up_down": "00:05:12",
+          "state": "4",
+          "session_state": "Established",
+          "established_msec": 312707,
+          "local_as": 4200000026,
+          "hostname": "exit-b2",
+          "pfx_rcvd": 4,
+          "pfx_sent": 4
+        }
+      ]
+    }
+  ]
+}

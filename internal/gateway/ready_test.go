@@ -1,35 +1,29 @@
 package gateway
 
 import (
-	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
-	"github.com/mwindower/open-dci/internal/frr"
+	"github.com/mwindower/open-dci/internal/zebra"
 )
 
 func TestEVPNReady(t *testing.T) {
-	evpn := map[string]json.RawMessage{"l2VpnEvpn": nil, "ipv4Vpn": nil}
-	vpnOnly := map[string]json.RawMessage{"ipv4Vpn": nil}
-	nb := func(state string, upMsec int64, afi map[string]json.RawMessage, eor bool) neighborState {
-		n := neighborState{State: state, UpMsec: upMsec, AFI: afi}
-		n.GR.EndOfRibRecv = map[string]bool{"l2VpnEvpn": eor}
-		return n
-	}
+	up := func(ms int64) bgpPeer { return bgpPeer{State: "Established", EstablishedMsec: ms} }
+	down := bgpPeer{State: "Active"}
 	for _, c := range []struct {
-		name string
-		nbs  map[string]neighborState
-		want bool
+		name  string
+		peers []bgpPeer
+		want  bool
 	}{
 		{"no neighbors", nil, false},
-		{"EVPN sessions down", map[string]neighborState{"uplink0": nb("Active", 0, evpn, false)}, false},
-		{"just up, no End-of-RIB", map[string]neighborState{"uplink0": nb("Established", 800, evpn, false)}, false},
-		{"End-of-RIB from one exit", map[string]neighborState{
-			"uplink0": nb("Established", 900, evpn, true), "uplink1": nb("Connect", 0, evpn, false)}, true},
-		{"no End-of-RIB, up long enough", map[string]neighborState{"uplink0": nb("Established", 31000, evpn, false)}, true},
-		{"only a VPN session", map[string]neighborState{"2001:db8::1": nb("Established", 60000, vpnOnly, true)}, false},
+		{"sessions down", []bgpPeer{down}, false},
+		{"just up", []bgpPeer{up(800), down}, false},
+		{"one exit settled", []bgpPeer{down, up(3100)}, true},
+		{"second exit just back", []bgpPeer{up(60000), up(100)}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := evpnReady(c.nbs)
+			r := evpnReady(c.peers)
 			if r.Ready != c.want {
 				t.Fatalf("ready = %v (%s), want %v", r.Ready, r.Reason, c.want)
 			}
@@ -40,44 +34,33 @@ func TestEVPNReady(t *testing.T) {
 	}
 }
 
-// Activating the VPN families on the base session makes FRR reset it; a new
-// VPN-only peer or anything else doesn't touch the EVPN sessions.
-func TestResetsSessions(t *testing.T) {
-	evpn := map[string]bool{"uplink0": true, "uplink1": true}
-	line := func(af, text string) frr.Line {
-		return frr.Line{Context: []string{"router bgp 65000", af}, Text: text, Leaf: true}
+// fakeVtyctl is a vtyctl that prints the given file for every show command.
+func fakeVtyctl(t *testing.T, file string) zebra.Vtyctl {
+	t.Helper()
+	abs, err := filepath.Abs(file)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, c := range []struct {
-		name    string
-		missing []frr.Line
-		want    bool
-	}{
-		{"in sync", nil, false},
-		{"VPN on the base session", []frr.Line{line("address-family ipv4 vpn", "neighbor uplink1 route-map DCI-PEER-IN in"), line("address-family ipv4 vpn", "neighbor uplink1 activate")}, true},
-		{"only a route-map", []frr.Line{line("address-family ipv4 vpn", "neighbor uplink1 route-map DCI-PEER-IN in")}, false},
-		{"new multihop peer", []frr.Line{line("address-family ipv6 vpn", "neighbor 2001:db8::1 activate")}, false},
-		{"deactivation", []frr.Line{line("address-family ipv4 unicast", "no neighbor uplink0 activate")}, false},
-		{"VRF instance", []frr.Line{{Context: []string{"router bgp 65000 vrf vrf1", "address-family ipv4 unicast"}, Text: "neighbor uplink0 activate", Leaf: true}}, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			if got := resetsSessions(c.missing, evpn); got != c.want {
-				t.Fatalf("resetsSessions = %v, want %v", got, c.want)
-			}
-		})
+	bin := filepath.Join(t.TempDir(), "vtyctl")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\ncat '"+abs+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
 	}
+	return zebra.Vtyctl{Path: bin}
 }
 
-// A prefix with valid paths but no best path is installed nowhere: status
-// must count it (seen after an frr-reload re-created a VRF's BGP instance).
-func TestTallyRoutes(t *testing.T) {
-	local, remote, noBest := tallyRoutes(map[string][]vrfPath{
-		"10.0.16.10/32": {{Valid: true, Best: true}, {Valid: true}},
-		"10.0.32.10/32": {{Valid: true, Best: true, NHVrfName: "default"}, {Valid: true, NHVrfName: "default"}},
-		"10.0.17.10/32": {{Valid: true}, {Valid: true}},
-		"10.0.99.0/24":  {{Valid: false}},
-	})
-	if local != 1 || remote != 1 || noBest != 1 {
-		t.Fatalf("local %d remote %d noBest %d, want 1 1 1", local, remote, noBest)
+func TestReadinessFromSummary(t *testing.T) {
+	g := &Gateway{Zebra: fakeVtyctl(t, "testdata/gw-b1.summary.json")}
+	if r := g.readiness(); !r.Ready {
+		t.Fatalf("not ready: %s", r.Reason)
+	}
+	peers, err := g.bgpPeers()
+	if err != nil || len(peers[afEVPN]) != 2 || len(peers[afVPNv4]) != 2 || len(peers[afVPNv6]) != 2 || peers[afVPNv4][0].Neighbor != "10.0.1.14" {
+		t.Fatalf("peers: %+v, %v", peers, err)
+	}
+	// zebra-rs can't be asked: the last state stays
+	g.Zebra.Path = "/nonexistent"
+	if r := g.readiness(); !r.Ready {
+		t.Fatal("a failed query withdraws the locator")
 	}
 }
 
